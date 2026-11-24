@@ -5,6 +5,11 @@
   --highlight: #ca415e;
   --highlight-text: #fff1f3;
   --secondary: #e7b9c2;
+  --album-bg-primary: #14111d;
+  --album-bg-secondary: #0f141f;
+  --album-bg-tertiary: #181412;
+  --album-bg-glow: #3b304c;
+  --album-bg-base: #050508;
   color-scheme: dark;
 }
 
@@ -24,14 +29,81 @@ body[data-mode='lock'] {
   cursor: none;
 }
 
+body[data-mode='lock'][data-presentation='artwork'],
+body[data-mode='lock'][data-presentation='transitioning-to-artwork'],
+body[data-mode='lock'][data-presentation='transitioning-to-lyrics'] {
+  cursor: default;
+}
+
+/* ---------- Dynamic Album Background ---------- */
+
+.stage-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.stage-bg-layer {
+  position: absolute;
+  inset: -5%;
+  width: 110%;
+  height: 110%;
+  opacity: 0;
+  transition: opacity 1.2s cubic-bezier(0.25, 1, 0.5, 1);
+  will-change: opacity;
+  background:
+    radial-gradient(circle at 18% 22%, var(--album-bg-primary, #14111d) 0%, transparent 60%),
+    radial-gradient(circle at 82% 78%, var(--album-bg-secondary, #0f141f) 0%, transparent 55%),
+    radial-gradient(circle at 75% 25%, var(--album-bg-tertiary, #181412) 0%, transparent 50%),
+    radial-gradient(circle at 35% 85%, var(--album-bg-primary, #14111d) 0%, transparent 65%),
+    var(--album-bg-base, #050508);
+}
+
+.stage-bg-layer.active {
+  opacity: 1;
+}
+
+body[data-mode='always'] .stage-bg {
+  display: none !important;
+}
+
 #stage {
   position: fixed;
   inset: 0;
+  z-index: 2;
   overflow: hidden;
   font-family: 'Inter Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
   font-weight: 700;
   font-synthesis: none;
   text-rendering: geometricPrecision;
+  transition: opacity 0.5s ease-out;
+  will-change: opacity;
+}
+
+#stage.dimmed {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Presentation States for Lyrics and Ambient Artwork during gaps */
+body:not([data-style='codestyle'])[data-presentation='artwork'] #stage,
+body:not([data-style='codestyle'])[data-presentation='transitioning-to-artwork'] #stage {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body:not([data-style='codestyle'])[data-presentation='transitioning-to-lyrics'] #stage {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #stage,
+  .stage-bg-layer {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 /* ---------- Ship ---------- */
@@ -202,4 +274,594 @@ body[data-mode='always'] .visual-text {
   font-size: 2.4vh;
   font-weight: 500;
   opacity: 0.85;
+}
+
+/* ---------- Ambient Mode (Fullscreen Player) & Toggle Buttons ---------- */
+
+.ambient-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+  color: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+  padding: 8px 14px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: all 0.25s cubic-bezier(0.2, 0, 0, 1);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.ambient-mode-toggle:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.ambient-mode-toggle:active {
+  transform: translateY(1px);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.btn-ambient-enter {
+  position: fixed;
+  top: 24px;
+  right: 28px;
+  z-index: 25;
+  padding: 10px;
+  opacity: 0.25;
+}
+
+body:hover .btn-ambient-enter,
+.btn-ambient-enter:focus,
+.btn-ambient-enter:hover {
+  opacity: 1;
+}
+
+body[data-presentation-mode='ambient'] .btn-ambient-enter {
+  display: none !important;
+}
+
+body[data-mode='always'] .btn-ambient-enter {
+  display: none !important;
+}
+
+body[data-presentation-mode='ambient'] {
+  cursor: default !important;
+}
+
+body[data-presentation-mode='ambient'] .stage-hint,
+body[data-presentation-mode='ambient'] .lock-clock {
+  display: none !important;
+}
+
+body[data-presentation-mode='ambient']::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 28% 50%, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.15) 60%, transparent 100%);
+}
+
+body[data-presentation-mode='ambient'] #stage {
+  position: fixed;
+  left: clamp(24px, 5vw, 80px);
+  top: 40px;
+  width: clamp(320px, 48vw, 780px);
+  height: calc(100vh - 170px);
+  z-index: 5;
+  pointer-events: none;
+  transition: opacity 0.4s ease-out;
+}
+
+
+.ambient-view {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s cubic-bezier(0.2, 0, 0, 1), visibility 0.4s;
+}
+
+body[data-presentation-mode='ambient'] .ambient-view,
+body[data-presentation='artwork'] .ambient-view,
+body[data-presentation='transitioning-to-artwork'] .ambient-view {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+body[data-presentation='transitioning-to-lyrics'] .ambient-view {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+body[data-presentation='artwork'] .btn-ambient-enter,
+body[data-presentation='transitioning-to-artwork'] .btn-ambient-enter {
+  display: none !important;
+}
+
+body:not([data-presentation-mode='ambient']) .btn-ambient-exit {
+  display: none !important;
+}
+
+body:not([data-presentation-mode='ambient']) .ambient-content {
+  justify-content: center;
+  padding: 40px clamp(24px, 5vw, 80px) 0;
+}
+
+body:not([data-presentation-mode='ambient']) .ambient-left {
+  display: none;
+}
+
+body:not([data-presentation-mode='ambient']) .ambient-right {
+  width: auto;
+  align-items: center;
+}
+
+body:not([data-presentation-mode='ambient']) .ambient-meta {
+  align-items: center;
+  text-align: center;
+}
+
+.ambient-header {
+  position: absolute;
+  top: 24px;
+  right: 28px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.btn-ambient-exit {
+  padding: 8px 14px;
+}
+
+.ambient-exit-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.9);
+  letter-spacing: 0.04em;
+}
+
+.ambient-content {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex: 1;
+  width: 100%;
+  height: calc(100vh - 130px);
+  box-sizing: border-box;
+  padding: 40px clamp(24px, 5vw, 80px) 0;
+  position: relative;
+  z-index: 3;
+}
+
+.ambient-left {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ambient-right {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: clamp(300px, 38vw, 540px);
+  z-index: 5;
+  box-sizing: border-box;
+}
+
+.ambient-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(clamp(260px, 32vw, 440px), 46vh);
+  height: min(clamp(260px, 32vw, 440px), 46vh);
+  aspect-ratio: 1 / 1;
+  padding: 15px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(28px) saturate(1.3);
+  -webkit-backdrop-filter: blur(28px) saturate(1.3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 26px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.75),
+    0 6px 20px rgba(0, 0, 0, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18);
+  z-index: 2;
+  flex-shrink: 0;
+}
+
+.ambient-img {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: high-quality;
+  position: relative;
+  z-index: 2;
+  user-select: none;
+  -webkit-user-drag: none;
+  display: block;
+}
+
+.ambient-glow {
+  position: fixed;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ambient-glow-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(100px) saturate(2.4) brightness(0.65);
+  opacity: 0.7;
+  transform: scale(1.15);
+  transition: opacity 0.8s ease;
+  will-change: opacity, transform;
+}
+
+.ambient-glow-img:not([src]),
+.ambient-glow-img[src=''] {
+  display: none !important;
+}
+
+.ambient-glow-overlay {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 74% 45%, var(--album-bg-glow, rgba(90, 60, 130, 0.45)) 0%, transparent 60%),
+    radial-gradient(ellipse at 25% 50%, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.25) 65%, transparent 100%),
+    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.7) 100%);
+  pointer-events: none;
+}
+
+.ambient-meta {
+  width: min(clamp(260px, 32vw, 440px), 46vh);
+  margin-top: clamp(28px, 4vh, 42px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.ambient-title {
+  font-family: 'Inter Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  font-size: clamp(1.65rem, 2.5vw, 2.85rem);
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.85), 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.ambient-artist {
+  font-family: 'Inter Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  font-size: clamp(1.1rem, 1.55vw, 1.6rem);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  margin-top: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75), 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* Bottom Controls */
+.ambient-bottom {
+  height: 130px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  padding: 0 clamp(24px, 5vw, 80px) 16px;
+  box-sizing: border-box;
+}
+
+.ambient-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: min(85vw, 680px);
+}
+
+.ambient-time {
+  font-family: 'Inter Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.6);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: center;
+}
+
+.ambient-track-bar {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+  position: relative;
+  cursor: pointer;
+  transition: height 0.15s ease;
+  outline: none;
+}
+
+.ambient-track-bar:hover,
+.ambient-track-bar:focus {
+  height: 7px;
+}
+
+.ambient-track-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: var(--highlight, #1db954);
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.ambient-track-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.15s ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.ambient-track-bar:hover .ambient-track-thumb,
+.ambient-track-bar:focus .ambient-track-thumb,
+.ambient-track-bar.dragging .ambient-track-thumb {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.ambient-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  margin-top: 10px;
+}
+
+.ambient-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.8);
+  transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
+  outline: none;
+}
+
+.ambient-btn.btn-prev,
+.ambient-btn.btn-next {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+
+.ambient-btn.btn-prev:hover,
+.ambient-btn.btn-next:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+  transform: scale(1.08);
+}
+
+.ambient-btn.btn-prev:active,
+.ambient-btn.btn-next:active {
+  transform: scale(0.95);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ambient-btn.btn-play-pause {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.ambient-btn.btn-play-pause:hover {
+  transform: scale(1.08);
+  background: #f4f4f4;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+.ambient-btn.btn-play-pause:active {
+  transform: scale(0.96);
+  background: #e0e0e0;
+}
+
+.ambient-btn .control-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.ambient-btn.btn-play-pause .control-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.ambient-btn.btn-play-pause .icon-pause {
+  display: none;
+}
+
+.ambient-btn.btn-play-pause[data-playing='true'] .icon-play {
+  display: none;
+}
+
+.ambient-btn.btn-play-pause[data-playing='true'] .icon-pause {
+  display: block;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 860px) {
+  body[data-presentation-mode='ambient'] #stage {
+    position: fixed;
+    left: 20px;
+    right: 20px;
+    top: 50%;
+    width: auto;
+    height: calc(50vh - 120px);
+  }
+
+  .ambient-content {
+    flex-direction: column;
+    justify-content: flex-start;
+    padding-top: 20px;
+  }
+
+  .ambient-left {
+    height: 45vh;
+    width: 100%;
+  }
+
+  .ambient-right {
+    height: 40vh;
+    width: 100%;
+  }
+
+  .ambient-card {
+    width: clamp(160px, 28vh, 240px);
+    height: clamp(160px, 28vh, 240px);
+    aspect-ratio: 1 / 1;
+    padding: 12px;
+  }
+
+  .ambient-meta {
+    width: 100%;
+    text-align: center;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-bg-layer,
+  .ambient-view,
+  .ambient-mode-toggle,
+  .ambient-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+
+/* ---------- Codestyle Invariant Background Protection ---------- */
+body[data-style='codestyle'] {
+  background: radial-gradient(120% 90% at 50% 42%, #0b0a09 0%, #060607 58%, #000 100%) !important;
+}
+
+body[data-style='codestyle'] .stage-bg,
+body[data-style='codestyle'] .stage-bg-layer {
+  display: none !important;
+}
+
+body[data-style='codestyle'] .ambient-glow,
+body[data-style='codestyle'] .ambient-glow-img,
+body[data-style='codestyle'] .ambient-glow-overlay {
+  display: none !important;
+}
+
+body[data-style='codestyle']::before {
+  display: none !important;
+}
+
+/* Codestyle #stage and root remain visible so the invariant background is never lost */
+body[data-style='codestyle'] #stage,
+body[data-style='codestyle'] #stage.dimmed,
+body[data-style='codestyle'][data-presentation='artwork'] #stage,
+body[data-style='codestyle'][data-presentation='transitioning-to-artwork'] #stage {
+  opacity: 1 !important;
+  pointer-events: auto;
+}
+
+/* In explicit ambient mode for Codestyle, #stage remains full-screen to maintain invariant background */
+body[data-style='codestyle'][data-presentation-mode='ambient'] #stage {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  left: 0 !important;
+  top: 0 !important;
+  z-index: 2 !important;
+}
+
+body[data-style='codestyle'][data-presentation-mode='ambient'] .cs-code {
+  width: min(48vw, 720px) !important;
+  max-width: 48vw !important;
+}
+
+/* Codestyle code lines and status fade out during instrumental breaks */
+body[data-style='codestyle'][data-presentation='artwork'] .cs-code,
+body[data-style='codestyle'][data-presentation='transitioning-to-artwork'] .cs-code,
+body[data-style='codestyle'][data-presentation='artwork'] .cs-status,
+body[data-style='codestyle'][data-presentation='transitioning-to-artwork'] .cs-status {
+  opacity: 0 !important;
+  pointer-events: none;
+  transition: opacity 0.5s ease-out;
+}
+
+body[data-style='codestyle'][data-presentation='transitioning-to-lyrics'] .cs-code,
+body[data-style='codestyle'][data-presentation='transitioning-to-lyrics'] .cs-status {
+  opacity: 1 !important;
+  transition: opacity 0.5s ease-in;
 }

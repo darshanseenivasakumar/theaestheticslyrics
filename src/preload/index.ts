@@ -20,14 +20,19 @@ const api: LyricsAppApi = {
       ipcRenderer.send(IPC.stageDismiss, {
         kind: request.kind === 'escape' ? 'escape' : 'input',
         detail: String(request.detail).slice(0, 200)
-      })
+      }),
+    controlMedia: (action, arg) => ipcRenderer.send(IPC.stageControlMedia, action, arg),
+    toggleAmbient: (on) => ipcRenderer.send(IPC.stageToggleAmbient, on)
   },
   colors: {
     get: () => ipcRenderer.invoke(IPC.colorsGet),
     set: (role, hex) => ipcRenderer.send(IPC.colorsSet, role, hex),
     setAutoSync: (on) => ipcRenderer.send(IPC.colorsAutoSync, on),
     reset: () => ipcRenderer.send(IPC.colorsReset),
-    onState: (cb) => subscribe(IPC.colorsState, cb)
+    onState: (cb) => subscribe(IPC.colorsState, cb),
+    setAmbientLighting: (patch) => ipcRenderer.send(IPC.ambientSet, patch),
+    resetAmbientLighting: () => ipcRenderer.send(IPC.ambientReset),
+    onTabSelect: (cb) => subscribe(IPC.colorsTab, cb)
   }
 }
 

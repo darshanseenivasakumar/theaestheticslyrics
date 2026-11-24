@@ -1,4 +1,4 @@
-import type { ColorRole, Palette, PlaybackAnchor, ShowOn, StyleId, TimedLyrics, TrackInfo } from './types'
+import type { AmbientLightingPalette, AmbientLightingSettings, BackgroundPalette, ColorRole, Palette, PlaybackAnchor, ShowOn, StyleId, TimedLyrics, TrackInfo } from './types'
 
 export const IPC = {
   stageState: 'stage:state',
@@ -7,11 +7,16 @@ export const IPC = {
   stageSession: 'stage:session',
   stageSnapshot: 'stage:snapshot',
   stageSnapshotDone: 'stage:snapshot-done',
+  stageControlMedia: 'stage:control-media',
+  stageToggleAmbient: 'stage:toggle-ambient',
   colorsGet: 'colors:get',
   colorsSet: 'colors:set',
   colorsAutoSync: 'colors:auto-sync',
   colorsReset: 'colors:reset',
-  colorsState: 'colors:state'
+  colorsState: 'colors:state',
+  ambientSet: 'ambient:set',
+  ambientReset: 'ambient:reset',
+  colorsTab: 'colors:tab'
 } as const
 
 export interface StageConfig {
@@ -19,6 +24,8 @@ export interface StageConfig {
   mode: ShowOn
   palette: Palette
   offsetMs: number
+  ambientMode?: boolean
+  ambientLighting: AmbientLightingSettings
 }
 
 /** Everything the stage needs besides the moving playback clock. */
@@ -26,6 +33,9 @@ export interface StageState {
   track: TrackInfo | null
   lyrics: TimedLyrics | null
   config: StageConfig
+  artworkUrl?: string | null
+  backgroundPalette?: BackgroundPalette | null
+  ambientPalette?: AmbientLightingPalette | null
 }
 
 /** Snapshot mode: render exactly this moment, then acknowledge with the same id. */
@@ -53,6 +63,8 @@ export interface ColorsState {
   colors: Record<ColorRole, string>
   /** What the stage is drawing right now (album palette when Auto Sync is on). */
   effective: Palette
+  ambientLighting: AmbientLightingSettings
+  effectiveAmbient: AmbientLightingPalette
 }
 
 export interface StageApi {
@@ -63,6 +75,10 @@ export interface StageApi {
   snapshotDone(id: number): void
   /** Input on the lyrics screen; the main process decides whether it closes the screen. */
   dismiss(request: DismissRequest): void
+  /** Controls playback for the currently followed media player session. */
+  controlMedia(action: 'play-pause' | 'play' | 'pause' | 'next' | 'previous' | 'seek', arg?: number): void
+  /** Toggles or sets Ambient Mode (immersive fullscreen lyrics player). */
+  toggleAmbient(on?: boolean): void
 }
 
 export interface ColorsApi {
@@ -71,6 +87,9 @@ export interface ColorsApi {
   setAutoSync(on: boolean): void
   reset(): void
   onState(cb: (state: ColorsState) => void): () => void
+  setAmbientLighting(patch: Partial<AmbientLightingSettings>): void
+  resetAmbientLighting(): void
+  onTabSelect?(cb: (tab: string) => void): () => void
 }
 
 export interface LyricsAppApi {

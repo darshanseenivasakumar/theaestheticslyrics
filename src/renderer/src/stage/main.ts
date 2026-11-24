@@ -5,6 +5,9 @@ import type { Palette, ShowOn, StyleId } from '@shared/types'
 import { SongClock } from './clock'
 import { LockClock } from './lock-clock'
 import { buildModel, msUntilNextWord, type LyricsModel } from './model'
+import { BackgroundManager } from './background'
+import { AmbientPresenter } from './ambient'
+import { RimLightingPresenter } from './rim-lighting'
 import { createStyle } from './styles/registry'
 import type { StageStyle } from './styles/types'
 
@@ -12,6 +15,112 @@ const api = window.lyricsApp.stage
 const root = document.getElementById('stage')!
 const clock = new SongClock()
 const lockClock = new LockClock(document.body)
+
+const bgManager = new BackgroundManager({
+  layerA: document.getElementById('stage-bg-a')!,
+  layerB: document.getElementById('stage-bg-b')!,
+  root: document.documentElement
+})
+
+const rimLighting = new RimLightingPresenter({
+  container: document.getElementById('ambient-rim-lighting'),
+  layerA: document.getElementById('rim-layer-a'),
+  layerB: document.getElementById('rim-layer-b')
+})
+
+const ambient = new AmbientPresenter({
+  container: document.getElementById('ambient-view'),
+  stage: root,
+  img: document.getElementById('ambient-img') as HTMLImageElement | null,
+  glowImg: document.getElementById('ambient-glow-img') as HTMLImageElement | null,
+  titleEl: document.getElementById('ambient-title'),
+  artistEl: document.getElementById('ambient-artist'),
+  curTimeEl: document.getElementById('ambient-time-cur'),
+  totalTimeEl: document.getElementById('ambient-time-total'),
+  fillEl: document.getElementById('ambient-track-fill'),
+  thumbEl: document.getElementById('ambient-track-thumb'),
+  playPauseBtn: document.getElementById('ambient-btn-play-pause'),
+  setPresentationMode: (m) => {
+    document.body.dataset.presentationMode = m
+  },
+  setPresentationState: (s) => {
+    document.body.dataset.presentation = s
+  }
+})
+
+document.getElementById('ambient-enter-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation()
+  api.toggleAmbient(true)
+})
+
+document.getElementById('ambient-exit-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation()
+  api.toggleAmbient(false)
+})
+
+document.getElementById('ambient-btn-play-pause')?.addEventListener('click', (e) => {
+  e.stopPropagation()
+  api.controlMedia('play-pause')
+})
+document.getElementById('ambient-btn-prev')?.addEventListener('click', (e) => {
+  e.stopPropagation()
+  api.controlMedia('previous')
+})
+document.getElementById('ambient-btn-next')?.addEventListener('click', (e) => {
+  e.stopPropagation()
+  api.controlMedia('next')
+})
+
+const trackBar = document.getElementById('ambient-track-bar')
+if (trackBar) {
+  let isDragging = false
+  const getPct = (clientX: number): number => {
+    const rect = trackBar.getBoundingClientRect()
+    if (rect.width <= 0) return 0
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+  }
+
+  const onPointerMove = (e: MouseEvent | TouchEvent): void => {
+    if (!isDragging) return
+    const clientX = 'touches' in e && e.touches[0] ? e.touches[0].clientX : (e as MouseEvent).clientX
+    ambient.seekToPercent(getPct(clientX))
+  }
+
+  const onPointerUp = (e: MouseEvent | TouchEvent): void => {
+    if (!isDragging) return
+    isDragging = false
+    ambient.setSeeking(false)
+    trackBar.classList.remove('dragging')
+    window.removeEventListener('mousemove', onPointerMove)
+    window.removeEventListener('mouseup', onPointerUp)
+    window.removeEventListener('touchmove', onPointerMove)
+    window.removeEventListener('touchend', onPointerUp)
+
+    const clientX = 'changedTouches' in e && e.changedTouches[0] ? e.changedTouches[0].clientX : (e as MouseEvent).clientX
+    const targetMs = ambient.seekToPercent(getPct(clientX))
+    clock.seek(targetMs, performance.now(), Date.now())
+    api.controlMedia('seek', targetMs / 1000)
+    render(targetMs, performance.now())
+  }
+
+  const onPointerDown = (e: MouseEvent | TouchEvent): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    isDragging = true
+    ambient.setSeeking(true)
+    trackBar.classList.add('dragging')
+    const clientX = 'touches' in e && e.touches[0] ? e.touches[0].clientX : (e as MouseEvent).clientX
+    ambient.seekToPercent(getPct(clientX))
+
+    window.addEventListener('mousemove', onPointerMove)
+    window.addEventListener('mouseup', onPointerUp)
+    window.addEventListener('touchmove', onPointerMove, { passive: true })
+    window.addEventListener('touchend', onPointerUp)
+  }
+
+  trackBar.addEventListener('mousedown', onPointerDown)
+  trackBar.addEventListener('touchstart', onPointerDown, { passive: false })
+}
 
 let style: StageStyle | null = null
 let styleId: StyleId | null = null
@@ -50,9 +159,21 @@ function applyPaletteVars(p: Palette): void {
 function applyState(state: StageState): void {
   mode = state.config.mode
   document.body.dataset.mode = mode
-  lockClock.setVisible(mode === 'lock')
+  document.body.dataset.style = state.config.style
+  const ambientActive = Boolean(state.config.ambientMode)
+  ambient.setStyle(state.config.style)
+  ambient.setAmbientMode(ambientActive)
+  ambient.setLyrics(state.lyrics, state.track?.durationMs ?? 0)
+  ambient.setTrack(state.track)
+  ambient.setArtwork(state.artworkUrl ?? null)
+  ambient.setPlaying(clock.playing)
+  lockClock.setVisible(mode === 'lock' && !ambientActive && !ambient.isOverlayActive)
   palette = state.config.palette
   applyPaletteVars(palette)
+  bgManager.setStyle(state.config.style)
+  bgManager.setPalette(state.backgroundPalette)
+  rimLighting.setSettings(state.config.ambientLighting)
+  rimLighting.setPalette(state.ambientPalette)
   clock.setOffset(state.config.offsetMs)
 
   const sig = signature(state)
@@ -67,13 +188,16 @@ function applyState(state: StageState): void {
     style = createStyle(state.config.style)
     styleId = state.config.style
     style.mount(root)
+    style.setTrack?.(state.track)
     style.setLyrics(model)
   } else if (lyricsChanged) {
     style.setLyrics(model)
   }
+  style.setTrack?.(state.track)
   style.setMode(mode)
   style.setPalette(palette)
   startLoop()
+  render(clock.now(performance.now(), Date.now()), performance.now())
 }
 
 /**
@@ -87,9 +211,15 @@ const FRAME_RATE: Record<ShowOn, { busy: number; idle: number }> = {
 }
 
 function render(songMs: number, wallMs: number): boolean {
-  const busy = style?.frame({ songMs, wallMs, width: window.innerWidth, height: window.innerHeight }) ?? false
-  if (mode === 'lock') lockClock.update(Date.now())
-  return busy
+  const ambientBusy = ambient.update(songMs)
+  const isAmbient = ambient.isPresentationActive
+
+  const W = root.clientWidth || window.innerWidth
+  const H = root.clientHeight || window.innerHeight
+  const styleBusy = style?.frame({ songMs, wallMs, width: W, height: H, isAmbient }) ?? false
+  const rimBusy = rimLighting.frame(songMs, wallMs, model, clock.playing)
+  if (mode === 'lock' && !isAmbient) lockClock.update(Date.now())
+  return styleBusy || ambient.seeking || rimBusy || ambientBusy
 }
 
 function loop(): void {
@@ -106,9 +236,14 @@ function loop(): void {
     return
   }
   // Wait out most of the frame budget, then align the next frame to vsync — but never
-  // sleep through the start of the next word, or it would light up a frame late.
+  // sleep through the start of the next word or upcoming instrumental transition.
   let wait = 1000 / fps - (performance.now() - started) - 8
-  if (model && clock.playing) wait = Math.min(wait, msUntilNextWord(model, songMs) - 12)
+  if (clock.playing) {
+    const nextWord = model ? msUntilNextWord(model, songMs) : Number.POSITIVE_INFINITY
+    const nextTransition = ambient.msUntilNextTransition(songMs)
+    const nextEvent = Math.min(nextWord, nextTransition)
+    if (Number.isFinite(nextEvent)) wait = Math.min(wait, nextEvent - 12)
+  }
   setTimeout(() => requestAnimationFrame(loop), Math.max(0, wait))
 }
 
@@ -132,6 +267,7 @@ api.onState((state) => {
 
 api.onAnchor((anchor) => {
   clock.setAnchor(anchor, performance.now(), Date.now())
+  ambient.setPlaying(anchor.playing)
   startLoop()
 })
 
@@ -155,6 +291,13 @@ let travelled = 0
 let lastMove: { x: number; y: number; at: number } | null = null
 window.addEventListener('mousemove', (e) => {
   if (mode !== 'lock') return
+  if (ambient.isAmbient || ambient.isOverlayActive) {
+    // When Ambient Mode or instrumental gap presentation is active, mouse interaction is expected!
+    // Do not dismiss the screen on mouse movements.
+    travelled = 0
+    lastMove = { x: e.screenX, y: e.screenY, at: e.timeStamp }
+    return
+  }
   const from = lastMove
   if (from && e.timeStamp - from.at < 600) travelled += Math.hypot(e.screenX - from.x, e.screenY - from.y)
   else travelled = 0
@@ -167,18 +310,88 @@ window.addEventListener('mousemove', (e) => {
     travelled = 0
   }
 })
+
 window.addEventListener('keydown', (e) => {
+  if (ambient.isAmbient) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      api.toggleAmbient(false)
+      return
+    }
+    if (e.key === 'a' || e.key === 'A') {
+      e.preventDefault()
+      api.toggleAmbient(false)
+      return
+    }
+    if (e.code === 'Space') {
+      e.preventDefault()
+      api.controlMedia('play-pause')
+      return
+    }
+    if (e.code === 'MediaTrackNext' || (e.ctrlKey && e.code === 'ArrowRight') || e.code === 'ArrowRight') {
+      e.preventDefault()
+      api.controlMedia('next')
+      return
+    }
+    if (e.code === 'MediaTrackPrevious' || (e.ctrlKey && e.code === 'ArrowLeft') || e.code === 'ArrowLeft') {
+      e.preventDefault()
+      api.controlMedia('previous')
+      return
+    }
+    return
+  }
+
+  // Active instrumental gap presentation in normal mode: allows media controls while preserving standard dismiss
+  if (ambient.isOverlayActive) {
+    if (e.code === 'Space') {
+      e.preventDefault()
+      api.controlMedia('play-pause')
+      return
+    }
+    if (e.code === 'MediaTrackNext' || (e.ctrlKey && e.code === 'ArrowRight')) {
+      e.preventDefault()
+      api.controlMedia('next')
+      return
+    }
+    if (e.code === 'MediaTrackPrevious' || (e.ctrlKey && e.code === 'ArrowLeft')) {
+      e.preventDefault()
+      api.controlMedia('previous')
+      return
+    }
+  }
+
+  // Not in ambient mode: pressing 'a' or 'A' activates Ambient Mode
+  if (e.key === 'a' || e.key === 'A') {
+    e.preventDefault()
+    api.toggleAmbient(true)
+    return
+  }
+
   if (mode !== 'lock') return
-  if (e.key === 'Escape') api.dismiss({ kind: 'escape', detail: 'Esc' })
-  else api.dismiss({ kind: 'input', detail: `keydown key=${e.key} repeat=${e.repeat} trusted=${e.isTrusted}` })
+  if (e.key === 'Escape') {
+    api.dismiss({ kind: 'escape', detail: 'Esc' })
+    return
+  }
+  api.dismiss({ kind: 'input', detail: `keydown key=${e.key} repeat=${e.repeat} trusted=${e.isTrusted}` })
 })
+
 for (const type of ['mousedown', 'wheel', 'touchstart'] as const) {
   window.addEventListener(
     type,
     (e) => {
-      if (mode === 'lock') api.dismiss({ kind: 'input', detail: `${type} trusted=${e.isTrusted}` })
+      if (ambient.isAmbient) {
+        // Ambient mode is an interactive player view: do not dismiss on mouse or touch input!
+        return
+      }
+      if (mode !== 'lock') return
+      const target = e.target as HTMLElement | null
+      if (target && (target.closest('#ambient-enter-btn') || target.closest('#ambient-view'))) {
+        // Clicked inside ambient player or enter button: do not dismiss!
+        return
+      }
+      api.dismiss({ kind: 'input', detail: `${type} trusted=${e.isTrusted}` })
     },
-    { passive: true }
+    { passive: false }
   )
 }
 

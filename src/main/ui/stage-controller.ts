@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { BrowserWindow, app, ipcMain, powerMonitor, screen, type Display, type IpcMainEvent } from 'electron'
 import { IPC, type DismissRequest, type StageSessionInfo, type StageState } from '@shared/ipc'
-import type { Palette, PlaybackAnchor, StyleId, TimedLyrics, TrackInfo } from '@shared/types'
+import type { AmbientLightingPalette, BackgroundPalette, Palette, PlaybackAnchor, StyleId, TimedLyrics, TrackInfo } from '@shared/types'
 import type { Log } from '../logger'
 import type { Settings } from '../settings'
 import { LOAD_STUCK_MS, LockSession, alwaysOverlayVisible, idleShouldOpen, loadedWithin, type LockReason } from './stage-logic'
@@ -22,6 +22,9 @@ export interface StageContent {
   style: StyleId
   palette: Palette
   offsetMs: number
+  artworkUrl?: string | null
+  backgroundPalette?: BackgroundPalette | null
+  ambientPalette?: AmbientLightingPalette | null
 }
 
 export interface StageControllerDeps {
@@ -29,6 +32,8 @@ export interface StageControllerDeps {
   settings: () => Settings
   lockWorkstation: () => void
   onLockChange?: (open: boolean) => void
+  controlMedia?: (action: 'play-pause' | 'play' | 'pause' | 'next' | 'previous' | 'seek', arg?: number) => void
+  setAmbientMode?: (on: boolean) => void
 }
 
 /** An idle-opened lyrics screen closes this long after the music stops. */
@@ -58,6 +63,8 @@ export class StageController {
 
   constructor(private readonly deps: StageControllerDeps) {
     ipcMain.on(IPC.stageDismiss, this.onDismiss)
+    ipcMain.on(IPC.stageControlMedia, this.onControlMedia)
+    ipcMain.on(IPC.stageToggleAmbient, this.onToggleAmbient)
     powerMonitor.on('lock-screen', this.onOsLock)
     powerMonitor.on('unlock-screen', this.onOsUnlock)
     screen.on('display-added', this.onDisplaysChanged)
@@ -88,7 +95,10 @@ export class StageController {
 
   /** Display or mode changed in settings. */
   settingsChanged(): void {
-    for (const sw of this.windows()) this.place(sw.win)
+    for (const sw of this.windows()) {
+      this.place(sw.win)
+      this.sendState(sw)
+    }
     if (this.deps.settings().showOn === 'lock') this.destroy(this.overlayWin)
     this.evaluateOverlay()
   }
@@ -218,6 +228,8 @@ export class StageController {
   dispose(): void {
     clearInterval(this.timer)
     ipcMain.removeListener(IPC.stageDismiss, this.onDismiss)
+    ipcMain.removeListener(IPC.stageControlMedia, this.onControlMedia)
+    ipcMain.removeListener(IPC.stageToggleAmbient, this.onToggleAmbient)
     powerMonitor.removeListener('lock-screen', this.onOsLock)
     powerMonitor.removeListener('unlock-screen', this.onOsUnlock)
     screen.removeListener('display-added', this.onDisplaysChanged)
@@ -382,7 +394,17 @@ export class StageController {
     const state: StageState = {
       track: c.track,
       lyrics: c.lyrics,
-      config: { style: c.style, palette: c.palette, offsetMs: c.offsetMs, mode: sw.kind === 'lock' ? 'lock' : 'always' }
+      config: {
+        style: c.style,
+        palette: c.palette,
+        offsetMs: c.offsetMs,
+        mode: sw.kind === 'lock' ? 'lock' : 'always',
+        ambientMode: this.deps.settings().ambientMode,
+        ambientLighting: this.deps.settings().ambientLighting
+      },
+      artworkUrl: c.artworkUrl ?? null,
+      backgroundPalette: c.backgroundPalette ?? null,
+      ambientPalette: c.ambientPalette ?? null
     }
     sw.win.webContents.send(IPC.stageState, state)
   }
@@ -423,6 +445,25 @@ export class StageController {
       this.graceLogged = session
       this.deps.log(`stage: ignored input during grace period (${what})`)
     }
+  }
+
+  private readonly onControlMedia = (_event: IpcMainEvent, action: unknown, arg?: unknown): void => {
+    if (
+      action === 'play-pause' ||
+      action === 'play' ||
+      action === 'pause' ||
+      action === 'next' ||
+      action === 'previous' ||
+      action === 'seek'
+    ) {
+      this.deps.controlMedia?.(action, typeof arg === 'number' ? arg : undefined)
+    }
+  }
+
+  private readonly onToggleAmbient = (_event: IpcMainEvent, on?: unknown): void => {
+    const current = this.deps.settings().ambientMode
+    const next = typeof on === 'boolean' ? on : !current
+    this.deps.setAmbientMode?.(next)
   }
 
   private sendSessionInfo(session: LockSession): void {

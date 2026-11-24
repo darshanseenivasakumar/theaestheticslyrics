@@ -1,19 +1,38 @@
 import { app, globalShortcut, nativeImage, screen, shell } from 'electron'
 import type { ColorsState } from '@shared/ipc'
 import { DEFAULT_COLORS } from '@shared/palette-defaults'
-import type { LyricsStatus, Palette, PlaybackAnchor, TimedLyrics, TrackInfo } from '@shared/types'
+import {
+  DEFAULT_AMBIENT_LIGHTING,
+  type AmbientLightingPalette,
+  type AmbientLightingSettings,
+  type BackgroundPalette,
+  type LyricsStatus,
+  type Palette,
+  type PlaybackAnchor,
+  type TimedLyrics,
+  type TrackInfo
+} from '@shared/types'
 import { lockWorkstation } from './lock'
 import type { Log } from './logger'
+import { BetterLyricsClient } from './lyrics/betterlyrics'
 import { LyricsCache } from './lyrics/cache'
+import { KaraLyrClient } from './lyrics/karalyr'
 import { LocalLyrics } from './lyrics/local'
 import { LrclibClient } from './lyrics/lrclib'
+import { MusixmatchProvider } from './lyrics/musixmatch'
 import { NeteaseClient } from './lyrics/netease'
+import { BetterLyricsPortatoClient } from './lyrics/portato'
 import { LyricsService, type LyricsResult } from './lyrics/service'
+import { UnisonClient } from './lyrics/unison'
+import { MUSIXMATCH_API_KEY } from './secrets'
 import { MediaWatcher, type ArtworkEvent } from './media/watcher'
-import { extractPalette, paletteFromColors } from './palette/extract'
+import { extractAmbientPalette, ambientPaletteFromBackground } from './palette/ambient'
+import { BackgroundPaletteCache, extractBackgroundPalette } from './palette/background'
+import { extractPalette, paletteFromBackground, paletteFromColors } from './palette/extract'
 import type { AppPaths } from './paths'
 import { PowerKeeper } from './power'
-import { SettingsStore, type Settings } from './settings'
+import { ArtworkService } from './artwork/service'
+import { SettingsStore, type LyricsProvider, type Settings } from './settings'
 import { ColorsWindow } from './ui/colors-window'
 import { StageController } from './ui/stage-controller'
 import { TrayMenu, type TrayActions } from './ui/tray'
@@ -54,11 +73,21 @@ export class AppController {
   private timed: TimedLyrics | null = null
   private status: LyricsStatus = 'idle'
   private albumPalette: Palette | null = null
+  private albumBgPalette: BackgroundPalette | null = null
+  private artworkUrl: string | null = null
+  private providerArtworkUrl: string | null = null
+  private readonly bgPaletteCache = new BackgroundPaletteCache()
+  private readonly albumPaletteCache = new Map<string, Palette>()
+  private readonly ambientPaletteCache = new Map<string, AmbientLightingPalette>()
+  private readonly artUrlCache = new Map<string, string>()
   private health: { ok: boolean; message?: string } = { ok: true }
   private hotkeyOk = false
   private lookupToken = 0
+  private artworkLookupToken = 0
+  private artworkService!: ArtworkService
   private loginItemApplied: boolean | null = null
   private lastWordLevel = true
+  private lastLyricsProvider: LyricsProvider = 'auto'
   private readonly timers = new Set<NodeJS.Timeout>()
 
   constructor(
@@ -77,15 +106,35 @@ export class AppController {
       local: this.local,
       cache: new LyricsCache(this.paths.cacheDir),
       client: new LrclibClient({ userAgent: `theaestheticslyrics/${app.getVersion()} (${HOMEPAGE})` }),
+      primary: {
+        client: new MusixmatchProvider({
+          apiKey: MUSIXMATCH_API_KEY,
+          userAgent: `theaestheticslyrics/${app.getVersion()}`
+        })
+      },
+      // Free and keyless; KARALYR_API_URL/KARALYR_API_KEY overrides are read in the client.
+      karalyr: { client: new KaraLyrClient({ userAgent: `theaestheticslyrics/${app.getVersion()}` }) },
+      // Cache-first syllable timing; BETTER_LYRICS_PROXY_URL / BETTER_LYRICS_API_KEY are read
+      // in the client, so the tray provider works without any code changes.
+      betterLyrics: { client: new BetterLyricsClient({ userAgent: `theaestheticslyrics/${app.getVersion()}` }) },
+      // Better Lyrics Portato: QQ Music word/syllable timing.
+      portato: { client: new BetterLyricsPortatoClient({ userAgent: `theaestheticslyrics/${app.getVersion()}` }) },
+      // Better Lyrics Unison: community-contributed lyrics (richsync/word/line/unsynced).
+      unison: { client: new UnisonClient({ userAgent: `theaestheticslyrics/${app.getVersion()}` }) },
       log: this.log,
-      wordLevel: { client: new NeteaseClient(), enabled: () => this.settings.get().wordLevel }
+      wordLevel: { client: new NeteaseClient(), enabled: () => this.settings.get().wordLevel },
+      provider: () => this.settings.get().lyricsProvider
     })
     this.lastWordLevel = this.settings.get().wordLevel
+    this.lastLyricsProvider = this.settings.get().lyricsProvider
     this.power = new PowerKeeper(this.log)
+    this.artworkService = new ArtworkService({ log: this.log })
     this.stage = new StageController({
       log: this.log,
       settings: () => this.settings.get(),
-      lockWorkstation: () => lockWorkstation(this.log)
+      lockWorkstation: () => lockWorkstation(this.log),
+      controlMedia: (action, arg) => this.watcher.controlMedia(action, arg),
+      setAmbientMode: (on) => this.settings.update({ ambientMode: on })
     })
     this.colors = new ColorsWindow({
       log: this.log,
@@ -93,7 +142,10 @@ export class AppController {
       state: () => this.colorsState(),
       setColor: (role, hex) => this.settings.update({ autoSync: false, colors: { ...this.settings.get().colors, [role]: hex } }),
       setAutoSync: (autoSync) => this.settings.update({ autoSync }),
-      reset: () => this.settings.update({ colors: { ...DEFAULT_COLORS } })
+      reset: () => this.settings.update({ colors: { ...DEFAULT_COLORS } }),
+      setAmbientLighting: (patch) =>
+        this.settings.update({ ambientLighting: { ...this.settings.get().ambientLighting, ...patch } }),
+      resetAmbientLighting: () => this.settings.update({ ambientLighting: { ...DEFAULT_AMBIENT_LIGHTING } })
     })
     this.tray = new TrayMenu(this.paths.trayIcon, this.trayActions())
 
@@ -103,7 +155,7 @@ export class AppController {
     this.watcher = new MediaWatcher({
       scriptPath: this.paths.bridgeScript,
       log: this.log,
-      allPlayers: () => this.settings.get().allPlayers
+      source: () => this.settings.get().source
     })
     this.watcher.on('track', (t) => this.onTrack(t))
     this.watcher.on('anchor', (a) => this.onAnchor(a))
@@ -165,9 +217,13 @@ export class AppController {
   private onTrack(track: TrackInfo | null): void {
     this.track = track
     this.timed = null
-    this.albumPalette = null
+    this.albumPalette = track ? (this.albumPaletteCache.get(track.key) ?? null) : null
+    this.albumBgPalette = track ? (this.bgPaletteCache.get(track.key) ?? null) : null
+    this.artworkUrl = null
+    this.providerArtworkUrl = null
     this.anchor = null
     const token = ++this.lookupToken
+    const artToken = ++this.artworkLookupToken
     this.status = track?.title ? 'searching' : 'idle'
     this.log(
       track
@@ -178,6 +234,7 @@ export class AppController {
       this.later(TRACK_SETTLE_MS, () => void this.lookup(track, token))
       const art = this.watcher.artworkFor(track.key)
       if (art) this.onArtwork(art)
+      void this.lookupArtwork(track, artToken)
     }
     this.refresh()
   }
@@ -199,10 +256,85 @@ export class AppController {
     if (token !== this.lookupToken) return
     this.status = result.status
     this.timed = result.lyrics
+    if (result.artworkUrl) {
+      this.providerArtworkUrl = result.artworkUrl
+    }
     const detail = result.lyrics ? `, ${result.lyrics.lines.length} lines, ${result.lyrics.wordTiming} word timing` : ''
-    this.log(`lyrics: ${result.status}${result.source ? ` (${result.source})` : ''}${detail}`)
+    const sourceLabel =
+      result.attribution?.name ??
+      (result.source === 'portato'
+        ? 'Better Lyrics Portato'
+        : result.source === 'unison'
+          ? 'Unison'
+          : result.source === 'betterlyrics'
+            ? 'Better Lyrics'
+            : result.source)
+    this.log(`lyrics: ${result.status}${sourceLabel ? ` (${sourceLabel})` : ''}${detail}`)
     if (result.status === 'error') this.later(ERROR_RETRY_MS, () => void this.lookup(track, token))
     this.refresh()
+  }
+
+  private async lookupArtwork(track: TrackInfo, token: number): Promise<void> {
+    if (token !== this.artworkLookupToken) return
+    const localThumbnail = this.artUrlCache.get(track.key) || null
+    try {
+      const res = await this.artworkService.getArtwork({
+        track: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationMs: track.durationMs,
+        providerArtworkUrl: localThumbnail
+      })
+      if (token !== this.artworkLookupToken) return
+      if (res.url) {
+        this.artworkUrl = res.url
+        this.log(`artwork: matched ${res.source} (${res.matchType ?? 'match'}, confidence ${res.confidence}) for "${track.title}"`)
+
+        // Extract palette from the high-resolution artwork if not already cached
+        const cachedBg = this.bgPaletteCache.get(track.key)
+        const cachedPalette = this.albumPaletteCache.get(track.key)
+        if ((!cachedBg || !cachedPalette) && res.url.startsWith('http')) {
+          void fetch(res.url)
+            .then((r) => r.arrayBuffer())
+            .then((buf) => {
+              if (token !== this.artworkLookupToken) return
+              const image = nativeImage.createFromBuffer(Buffer.from(buf))
+              if (!image.isEmpty()) {
+                const small = image.resize({ width: 64, height: 64, quality: 'good' })
+                const { width, height } = small.getSize()
+                const bitmap = small.toBitmap()
+                const extracted = extractPalette(bitmap, width, height, { allowMonochrome: true })
+                if (extracted) {
+                  this.albumPalette = extracted
+                  if (this.albumPaletteCache.size >= 20) {
+                    const first = this.albumPaletteCache.keys().next().value
+                    if (first !== undefined) this.albumPaletteCache.delete(first)
+                  }
+                  this.albumPaletteCache.set(track.key, extracted)
+                }
+                const extractedBg = extractBackgroundPalette(bitmap, width, height)
+                if (extractedBg) {
+                  this.albumBgPalette = extractedBg
+                  this.bgPaletteCache.set(track.key, extractedBg)
+                }
+                const extractedAmbient = extractAmbientPalette(bitmap, width, height)
+                if (extractedAmbient) {
+                  if (this.ambientPaletteCache.size >= 20) {
+                    const first = this.ambientPaletteCache.keys().next().value
+                    if (first !== undefined) this.ambientPaletteCache.delete(first)
+                  }
+                  this.ambientPaletteCache.set(track.key, extractedAmbient)
+                }
+                this.refresh()
+              }
+            })
+            .catch(() => {})
+        }
+        this.refresh()
+      }
+    } catch (err) {
+      this.log(`artwork: lookup failed (${String(err)})`)
+    }
   }
 
   private onAnchor(anchor: PlaybackAnchor): void {
@@ -214,53 +346,144 @@ export class AppController {
 
   private onArtwork(art: ArtworkEvent): void {
     if (!this.track || art.key !== this.track.key) return
+    let dataUrl = this.artUrlCache.get(art.key)
+    if (!dataUrl) {
+      dataUrl = `data:${art.mime || 'image/jpeg'};base64,${art.data.toString('base64')}`
+      if (this.artUrlCache.size >= 20) {
+        const first = this.artUrlCache.keys().next().value
+        if (first !== undefined) this.artUrlCache.delete(first)
+      }
+      this.artUrlCache.set(art.key, dataUrl)
+    }
+    // Only set as current artworkUrl if no high-res external artwork has been set yet
+    if (!this.artworkUrl || !this.artworkUrl.startsWith('http')) {
+      this.artworkUrl = dataUrl
+    }
+
+    const cachedBg = this.bgPaletteCache.get(art.key)
+    if (cachedBg) {
+      this.albumBgPalette = cachedBg
+    }
+    const cachedPalette = this.albumPaletteCache.get(art.key)
+    if (cachedPalette) {
+      this.albumPalette = cachedPalette
+    }
+
     try {
       const image = nativeImage.createFromBuffer(art.data)
-      if (image.isEmpty()) return
+      if (image.isEmpty()) {
+        // nativeImage decodes PNG and JPEG only; e.g. WebP arrives as an empty image.
+        // A diagnostic here replaces the old silent drop so an art regression is visible.
+        this.log(`palette: album art bytes=${art.data.length} mime=${art.mime || 'unknown'} decoded to an empty image (unsupported format?)`)
+        this.refresh()
+        return
+      }
       const small = image.resize({ width: 64, height: 64, quality: 'good' })
       const { width, height } = small.getSize()
-      this.albumPalette = extractPalette(small.toBitmap(), width, height)
+      const bitmap = small.toBitmap()
+      const extracted = extractPalette(bitmap, width, height, { allowMonochrome: true })
+      if (extracted) {
+        this.albumPalette = extracted
+        if (this.albumPaletteCache.size >= 20) {
+          const first = this.albumPaletteCache.keys().next().value
+          if (first !== undefined) this.albumPaletteCache.delete(first)
+        }
+        this.albumPaletteCache.set(art.key, extracted)
+      }
+      if (!cachedBg) {
+        this.albumBgPalette = extractBackgroundPalette(bitmap, width, height)
+        if (this.albumBgPalette) this.bgPaletteCache.set(art.key, this.albumBgPalette)
+      }
+      const extractedAmbient = extractAmbientPalette(bitmap, width, height)
+      if (extractedAmbient) {
+        if (this.ambientPaletteCache.size >= 20) {
+          const first = this.ambientPaletteCache.keys().next().value
+          if (first !== undefined) this.ambientPaletteCache.delete(first)
+        }
+        this.ambientPaletteCache.set(art.key, extractedAmbient)
+      }
     } catch (err) {
       this.log(`palette: could not read album art (${String(err)})`)
+      this.refresh()
       return
     }
-    if (this.settings.get().autoSync) this.refresh()
-    else this.colors.push(this.colorsState())
+    this.refresh()
   }
 
   private onSettings(s: Settings): void {
     this.applyLoginItem(s)
     this.watcher.refreshPolicy()
     this.stage.settingsChanged()
-    if (s.wordLevel !== this.lastWordLevel) {
-      this.lastWordLevel = s.wordLevel
-      // Switching the word-timing source re-fetches the current song's lyrics.
-      if (this.track?.title) {
-        this.status = 'searching'
-        void this.lookup(this.track, ++this.lookupToken)
-      }
+    const lyricsSourceChanged = s.wordLevel !== this.lastWordLevel || s.lyricsProvider !== this.lastLyricsProvider
+    this.lastWordLevel = s.wordLevel
+    this.lastLyricsProvider = s.lyricsProvider
+    if (lyricsSourceChanged && this.track?.title) {
+      // Switching the word-timing source or the lyrics provider re-fetches the current song.
+      this.status = 'searching'
+      void this.lookup(this.track, ++this.lookupToken)
     }
     this.refresh()
   }
 
   private readonly onDisplays = (): void => this.refreshTray()
 
+  private ambientPalette(): AmbientLightingPalette {
+    const s = this.settings.get()
+    const al = s.ambientLighting
+    if (al.overrideColor || !al.autoColor) {
+      return {
+        primary: al.primaryColor,
+        secondary: al.secondaryColor
+      }
+    }
+    const cached = this.track ? this.ambientPaletteCache.get(this.track.key) : null
+    if (cached) return cached
+    if (this.albumBgPalette) {
+      return ambientPaletteFromBackground(this.albumBgPalette)
+    }
+    return {
+      primary: al.primaryColor,
+      secondary: al.secondaryColor
+    }
+  }
+
   private palette(): Palette {
     const s = this.settings.get()
-    return s.autoSync && this.albumPalette ? this.albumPalette : paletteFromColors(s.colors)
+    const shouldSync = s.autoSync || Boolean(s.ambientMode)
+    if (shouldSync) {
+      if (this.albumPalette) return this.albumPalette
+      if (this.albumBgPalette) return paletteFromBackground(this.albumBgPalette)
+    }
+    return paletteFromColors(s.colors)
   }
 
   private colorsState(): ColorsState {
     const s = this.settings.get()
-    return { autoSync: s.autoSync, colors: { ...s.colors }, effective: this.palette() }
+    return {
+      autoSync: s.autoSync,
+      colors: { ...s.colors },
+      effective: this.palette(),
+      ambientLighting: { ...s.ambientLighting },
+      effectiveAmbient: this.ambientPalette()
+    }
   }
 
   private refresh(): void {
     const s = this.settings.get()
     const playing = this.anchor?.playing ?? false
     const hasLyrics = this.status === 'found' && this.timed !== null
+    const effectiveArtworkUrl = this.providerArtworkUrl || this.artworkUrl
     this.stage.update(
-      { track: this.track, lyrics: hasLyrics ? this.timed : null, style: s.style, palette: this.palette(), offsetMs: s.offsetMs },
+      {
+        track: this.track,
+        lyrics: hasLyrics ? this.timed : null,
+        style: s.style,
+        palette: this.palette(),
+        offsetMs: s.offsetMs,
+        artworkUrl: effectiveArtworkUrl,
+        backgroundPalette: this.albumBgPalette,
+        ambientPalette: this.ambientPalette()
+      },
       { playing, hasLyrics }
     )
     this.power.update(playing && hasLyrics)
@@ -280,7 +503,8 @@ export class AppController {
         label: `${d.label || `Display ${i + 1}`} (${d.size.width}×${d.size.height})`
       })),
       canLaunchAtLogin: app.isPackaged,
-      hotkeyOk: this.hotkeyOk
+      hotkeyOk: this.hotkeyOk,
+      musixmatchAvailable: Boolean(MUSIXMATCH_API_KEY)
     })
   }
 
@@ -298,14 +522,18 @@ export class AppController {
       setShowOn: (showOn) => this.settings.update({ showOn }),
       setDisplay: (displayId) => this.settings.update({ displayId }),
       setAutoSync: (autoSync) => this.settings.update({ autoSync }),
-      editColors: () => this.colors.open(),
+      editColors: (role) => this.colors.open(role === 'ambient' ? 'ambient' : 'lyrics'),
       resetColors: () => this.settings.update({ colors: { ...DEFAULT_COLORS } }),
       showNow: () => void this.stage.openLock('hotkey'),
       setLockOnReturn: (lockOnReturn) => this.settings.update({ lockOnReturn }),
+      setAmbientMode: (ambientMode) => this.settings.update({ ambientMode }),
+      setAmbientLighting: (patch) =>
+        this.settings.update({ ambientLighting: { ...this.settings.get().ambientLighting, ...patch } }),
       setOffset: (offsetMs) => this.settings.update({ offsetMs }),
       setWordLevel: (wordLevel) => this.settings.update({ wordLevel }),
       setIdle: (idleMinutes) => this.settings.update({ idleMinutes }),
-      setAllPlayers: (allPlayers) => this.settings.update({ allPlayers }),
+      setSource: (source) => this.settings.update({ source }),
+      setLyricsProvider: (lyricsProvider) => this.settings.update({ lyricsProvider }),
       openLyricsFolder: () => {
         void this.local.ensureDir().then(() => shell.openPath(this.paths.lyricsDir))
       },

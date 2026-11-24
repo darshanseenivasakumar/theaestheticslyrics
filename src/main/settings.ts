@@ -1,10 +1,33 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DEFAULT_COLORS, HEX_COLOR } from '@shared/palette-defaults'
-import { STYLE_IDS, type ColorRole, type ShowOn, type StyleId } from '@shared/types'
+import {
+  DEFAULT_AMBIENT_LIGHTING,
+  STYLE_IDS,
+  type AmbientAnimation,
+  type AmbientLightingSettings,
+  type ColorRole,
+  type ShowOn,
+  type StyleId
+} from '@shared/types'
 import { makeDirSync } from './dirs'
 
 export type IdleMinutes = 0 | 1 | 2 | 5
+
+/** Which Windows media sessions to follow: the defaults, Kodama only, or everything. */
+export type PlayerSource = 'default' | 'kodama' | 'all'
+
+/** Which source may answer a lookup; `auto` keeps the built-in fallback chain. */
+export type LyricsProvider =
+  | 'auto'
+  | 'local'
+  | 'musixmatch'
+  | 'karalyr'
+  | 'betterlyrics'
+  | 'portato'
+  | 'unison'
+  | 'lrclib'
+  | 'netease'
 
 export interface Settings {
   version: 1
@@ -18,7 +41,9 @@ export interface Settings {
   offsetMs: number
   /** Minutes of no input before the lyrics screen opens during playback; 0 = off. */
   idleMinutes: IdleMinutes
-  /** Follow every media app, not just Spotify and Apple Music. */
+  /** Which player to follow (Spotify and Apple Music, Kodama, or every media app). */
+  source: PlayerSource
+  /** Derived from `source` for older versions that only knew "All Media Apps". */
   allPlayers: boolean
   launchAtLogin: boolean
   /** The first-run "theaestheticslyrics is running" notice has been shown. */
@@ -30,25 +55,47 @@ export interface Settings {
   lockOnReturn: boolean
   /** Also ask NetEase (unofficial) for real per-word timing; LRCLIB stays the fallback. */
   wordLevel: boolean
+  /** Automatic uses the whole chain; an explicit choice uses only that source. */
+  lyricsProvider: LyricsProvider
+  /** Ambient mode: immersive fullscreen lyrics player with dynamic artwork and media controls. */
+  ambientMode: boolean
+  /** Native Lumn-inspired ambient rim lighting settings. */
+  ambientLighting: AmbientLightingSettings
 }
 
 export const IDLE_CHOICES: readonly IdleMinutes[] = [0, 1, 2, 5]
 export const OFFSET_LIMIT_MS = 1000
+export const PLAYER_SOURCES: readonly PlayerSource[] = ['default', 'kodama', 'all']
+export const LYRICS_PROVIDERS: readonly LyricsProvider[] = [
+  'auto',
+  'local',
+  'musixmatch',
+  'karalyr',
+  'betterlyrics',
+  'portato',
+  'unison',
+  'lrclib',
+  'netease'
+]
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   version: 1,
   style: 'ship',
   showOn: 'lock',
   displayId: null,
-  autoSync: false,
+  autoSync: true,
   colors: Object.freeze({ ...DEFAULT_COLORS }),
   offsetMs: 0,
   idleMinutes: 2,
+  source: 'default',
   allPlayers: false,
   launchAtLogin: false,
   welcomed: false,
   lockOnReturn: false,
-  wordLevel: true
+  wordLevel: true,
+  lyricsProvider: 'auto',
+  ambientMode: false,
+  ambientLighting: Object.freeze({ ...DEFAULT_AMBIENT_LIGHTING })
 }) as Readonly<Settings>
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -56,11 +103,59 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const pickColor = (v: unknown, fallback: string): string =>
   typeof v === 'string' && HEX_COLOR.test(v) ? v.toLowerCase() : fallback
 
-/** Validates every field independently, so one bad value never resets the rest. */
+export function sanitizeAmbientLighting(raw: unknown): AmbientLightingSettings {
+  const r = isRecord(raw) ? raw : {}
+  const anim: AmbientAnimation = r.animation === 'static' ? 'static' : DEFAULT_AMBIENT_LIGHTING.animation
+  const intensity =
+    typeof r.intensity === 'number' && Number.isFinite(r.intensity)
+      ? Math.max(0.1, Math.min(1.0, r.intensity))
+      : DEFAULT_AMBIENT_LIGHTING.intensity
+  const thickness =
+    typeof r.thickness === 'number' && Number.isFinite(r.thickness)
+      ? Math.max(10, Math.min(200, Math.round(r.thickness)))
+      : DEFAULT_AMBIENT_LIGHTING.thickness
+  const diffusion =
+    typeof r.diffusion === 'number' && Number.isFinite(r.diffusion)
+      ? Math.max(10, Math.min(100, Math.round(r.diffusion)))
+      : DEFAULT_AMBIENT_LIGHTING.diffusion
+  const colorBalance =
+    typeof r.colorBalance === 'number' && Number.isFinite(r.colorBalance)
+      ? Math.max(0.0, Math.min(1.0, r.colorBalance))
+      : DEFAULT_AMBIENT_LIGHTING.colorBalance
+  const primaryColor = pickColor(r.primaryColor, DEFAULT_AMBIENT_LIGHTING.primaryColor)
+  const secondaryColor = pickColor(r.secondaryColor, DEFAULT_AMBIENT_LIGHTING.secondaryColor)
+  const enabled = typeof r.enabled === 'boolean' ? r.enabled : DEFAULT_AMBIENT_LIGHTING.enabled
+  const autoColor = typeof r.autoColor === 'boolean' ? r.autoColor : DEFAULT_AMBIENT_LIGHTING.autoColor
+  const overrideColor = typeof r.overrideColor === 'boolean' ? r.overrideColor : DEFAULT_AMBIENT_LIGHTING.overrideColor
+
+  return {
+    enabled,
+    animation: anim,
+    intensity,
+    thickness,
+    diffusion,
+    primaryColor,
+    secondaryColor,
+    colorBalance,
+    autoColor,
+    overrideColor
+  }
+}
+
+/**
+ * Validates every field independently, so one bad value never resets the rest.
+ * The player choice reads the new `source` field; a settings file from an older
+ * version only has the `allPlayers` flag, which becomes the "all" source.
+ */
 export function sanitizeSettings(raw: unknown): Settings {
   const r = isRecord(raw) ? raw : {}
   const colors = isRecord(r.colors) ? r.colors : {}
   const offset = typeof r.offsetMs === 'number' && Number.isFinite(r.offsetMs) ? Math.round(r.offsetMs) : 0
+  const source: PlayerSource = PLAYER_SOURCES.includes(r.source as PlayerSource)
+    ? (r.source as PlayerSource)
+    : r.allPlayers === true
+      ? 'all'
+      : DEFAULT_SETTINGS.source
 
   return {
     version: 1,
@@ -77,15 +172,26 @@ export function sanitizeSettings(raw: unknown): Settings {
     idleMinutes: IDLE_CHOICES.includes(r.idleMinutes as IdleMinutes)
       ? (r.idleMinutes as IdleMinutes)
       : DEFAULT_SETTINGS.idleMinutes,
-    allPlayers: typeof r.allPlayers === 'boolean' ? r.allPlayers : DEFAULT_SETTINGS.allPlayers,
+    source,
+    allPlayers: source === 'all',
     launchAtLogin: typeof r.launchAtLogin === 'boolean' ? r.launchAtLogin : DEFAULT_SETTINGS.launchAtLogin,
     welcomed: typeof r.welcomed === 'boolean' ? r.welcomed : DEFAULT_SETTINGS.welcomed,
     lockOnReturn: typeof r.lockOnReturn === 'boolean' ? r.lockOnReturn : DEFAULT_SETTINGS.lockOnReturn,
-    wordLevel: typeof r.wordLevel === 'boolean' ? r.wordLevel : DEFAULT_SETTINGS.wordLevel
+    wordLevel: typeof r.wordLevel === 'boolean' ? r.wordLevel : DEFAULT_SETTINGS.wordLevel,
+    lyricsProvider: LYRICS_PROVIDERS.includes(r.lyricsProvider as LyricsProvider)
+      ? (r.lyricsProvider as LyricsProvider)
+      : DEFAULT_SETTINGS.lyricsProvider,
+    ambientMode: typeof r.ambientMode === 'boolean' ? r.ambientMode : DEFAULT_SETTINGS.ambientMode,
+    ambientLighting: sanitizeAmbientLighting(r.ambientLighting)
   }
 }
 
-const freeze = (s: Settings): Settings => Object.freeze({ ...s, colors: Object.freeze({ ...s.colors }) }) as Settings
+const freeze = (s: Settings): Settings =>
+  Object.freeze({
+    ...s,
+    colors: Object.freeze({ ...s.colors }),
+    ambientLighting: Object.freeze({ ...s.ambientLighting })
+  }) as Settings
 
 export class SettingsStore {
   private current: Settings
@@ -101,7 +207,12 @@ export class SettingsStore {
 
   update(patch: Partial<Settings>): Settings {
     this.current = freeze(
-      sanitizeSettings({ ...this.current, ...patch, colors: { ...this.current.colors, ...patch.colors } })
+      sanitizeSettings({
+        ...this.current,
+        ...patch,
+        colors: { ...this.current.colors, ...patch.colors },
+        ambientLighting: { ...this.current.ambientLighting, ...(patch.ambientLighting ?? {}) }
+      })
     )
     this.persist()
     for (const listener of this.listeners) listener(this.current)
