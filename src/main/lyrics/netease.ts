@@ -1,3 +1,4 @@
+import type { ParsedLine } from './lrc'
 import type { FetchLike } from './lrclib'
 import { MIN_SCORE, scoreMatch, type TrackQuery } from './match'
 import { cleanTitle, primaryArtist } from './normalize'
@@ -12,6 +13,10 @@ export interface NeteaseSong {
 
 export type NeteaseResult =
   | { status: 'found'; yrc: string; song: NeteaseSong }
+  /** No word timing, but line-timed LRC for the same recording (same identity and length). */
+  | { status: 'lines'; lrc: string; song: NeteaseSong }
+  /** NetEase marks the recording as pure music (`pureMusic`). */
+  | { status: 'instrumental'; song: NeteaseSong }
   | { status: 'not-found' }
   | { status: 'error'; message: string }
 
@@ -20,6 +25,10 @@ const MAX_GAP_S = 3
 const MAX_CANDIDATES = 3
 const MIN_TIMED_LINES = 3
 const TIMED_LINE = /^\[\d+,\d+\]/gm
+const TIMED_LRC_LINE = /^\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*\S/gm
+/** Credit lines NetEase times before the lyrics ("作词 : …", "Lyrics by：…"). */
+const CREDIT = /[：]|^\s*[\p{L}\s/&]{1,40}?\s*\bby\s*[:：]|^\s*(?:词|曲|作词|作曲|编曲|制作人|混音|母带|和声|吉他|监制|出品|发行)\s*[:：]/iu
+const LEADING_LINES_CHECKED = 15
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36'
 
@@ -46,6 +55,21 @@ function toSongs(body: Record<string, unknown>): NeteaseSong[] {
 
 const readYrc = (body: Record<string, unknown>): string | null =>
   isRecord(body.yrc) && typeof body.yrc.lyric === 'string' ? body.yrc.lyric : null
+
+/** Line-timed LRC, unless NetEase says the song has none (`nolyric`). */
+const readLrc = (body: Record<string, unknown>): string | null =>
+  body.nolyric !== true && isRecord(body.lrc) && typeof body.lrc.lyric === 'string' ? body.lrc.lyric : null
+
+/** Drops the credit lines NetEase times at the very start; a colon later on is a real lyric. */
+export function stripCredits(lines: ParsedLine[]): ParsedLine[] {
+  let drop = 0
+  for (const line of lines.slice(0, LEADING_LINES_CHECKED)) {
+    const text = line.text.trim()
+    if (text && !CREDIT.test(text)) break
+    drop++
+  }
+  return lines.slice(drop)
+}
 
 /**
  * NetEase Cloud Music (unofficial web API): many songs carry real per-word timing ("YRC").
@@ -75,6 +99,8 @@ export class NeteaseClient {
 
     let failure: string | null = null
     let answered = false
+    // Word timing is worth trying every candidate for; the best line-timed answer is kept meanwhile.
+    let fallback: NeteaseResult | null = null
     for (const { song } of candidates) {
       const params = new URLSearchParams({ id: String(song.id), lv: '-1', kv: '-1', tv: '-1', rv: '-1', yv: '-1', ytv: '-1', yrv: '-1' })
       const lyric = await this.get(`/api/song/lyric/v1?${params}`)
@@ -85,8 +111,13 @@ export class NeteaseClient {
       answered = true
       const yrc = readYrc(lyric.body)
       if (yrc && (yrc.match(TIMED_LINE)?.length ?? 0) >= MIN_TIMED_LINES) return { status: 'found', yrc, song }
+      if (fallback) continue
+      const lrc = readLrc(lyric.body)
+      if (lrc && (lrc.match(TIMED_LRC_LINE)?.length ?? 0) >= MIN_TIMED_LINES) fallback = { status: 'lines', lrc, song }
+      else if (lyric.body.pureMusic === true) fallback = { status: 'instrumental', song }
     }
-    // Only "every request failed" is an error; an answer without word timing means not found.
+    if (fallback) return fallback
+    // Only "every request failed" is an error; an answer without timing means not found.
     return failure && !answered ? { status: 'error', message: failure } : { status: 'not-found' }
   }
 

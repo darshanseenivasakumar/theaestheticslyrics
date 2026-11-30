@@ -12,6 +12,8 @@ export interface CacheEntry {
   yrc?: string
   /** NetEase has answered for this song (entries without it get checked once). */
   wordChecked?: boolean
+  /** NetEase line-timed LRC, kept when LRCLIB has no timed lyrics for the song. */
+  neteaseLrc?: string
   fetchedAt: number
 }
 

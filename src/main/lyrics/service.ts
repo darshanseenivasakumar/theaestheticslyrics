@@ -5,7 +5,7 @@ import { parseLrc } from './lrc'
 import type { LrclibClient } from './lrclib'
 import { parseLyricsfile } from './lyricsfile'
 import type { LrclibRecord, TrackQuery } from './match'
-import type { NeteaseClient, NeteaseResult } from './netease'
+import { stripCredits, type NeteaseClient, type NeteaseResult } from './netease'
 import { buildTimedLyrics } from './word-timing'
 import { parseYrc } from './yrc'
 
@@ -33,6 +33,11 @@ export function yrcToTimedLyrics(yrc: string, durationMs: number): TimedLyrics |
   return lines ? buildTimedLyrics(lines, durationOrUndefined(durationMs)) : null
 }
 
+/** NetEase line-timed LRC, without the credit lines it times at the start. */
+export function neteaseLrcToTimedLyrics(lrc: string, durationMs: number): TimedLyrics | null {
+  return buildTimedLyrics(stripCredits(parseLrc(lrc)), durationOrUndefined(durationMs))
+}
+
 export interface LyricsServiceDeps {
   local: LocalLyrics
   cache: LyricsCache
@@ -45,7 +50,8 @@ export interface LyricsServiceDeps {
 
 /**
  * Local `.lrc` → disk cache → network. On the network, LRCLIB (line timing) and NetEase
- * (word timing, when enabled) are asked in parallel and real word timing wins.
+ * (when enabled) are asked in parallel. Real word timing wins; when LRCLIB has no timed lyrics,
+ * NetEase's line timing for the same recording (same identity and length) fills in.
  * Errors are never cached, so the next play retries.
  */
 export class LyricsService {
@@ -91,19 +97,30 @@ export class LyricsService {
       return { status: 'found', lyrics: wordLyrics, source: 'netease' }
     }
 
+    const netLines = word?.status === 'lines' ? neteaseLrcToTimedLyrics(word.lrc, q.durationMs) : null
+
     if (line.status === 'error') {
       this.deps.log(`lyrics: lrclib error (${line.message})`)
-      return { status: 'error', lyrics: null }
+      // Not cached, so LRCLIB is asked again next time.
+      return netLines ? { status: 'found', lyrics: netLines, source: 'netease' } : { status: 'error', lyrics: null }
     }
 
     let entry: CacheEntry
-    if (line.status === 'not-found') entry = { status: 'not-found', wordChecked, fetchedAt: this.now() }
-    else if (line.record.instrumental) entry = { status: 'instrumental', record: line.record, wordChecked, fetchedAt: this.now() }
-    else if (!recordToTimedLyrics(line.record, q.durationMs)) entry = { status: 'not-found', wordChecked, fetchedAt: this.now() }
-    else entry = { status: 'found', record: line.record, wordChecked, fetchedAt: this.now() }
+    if (line.status === 'found' && line.record.instrumental) {
+      entry = { status: 'instrumental', record: line.record, wordChecked, fetchedAt: this.now() }
+    } else if (line.status === 'found' && recordToTimedLyrics(line.record, q.durationMs)) {
+      entry = { status: 'found', record: line.record, wordChecked, fetchedAt: this.now() }
+    } else if (netLines && word?.status === 'lines') {
+      this.deps.log(`lyrics: no timed lyrics on lrclib, using netease line timing (song ${word.song.id})`)
+      entry = { status: 'found', neteaseLrc: word.lrc, wordChecked, fetchedAt: this.now() }
+    } else if (word?.status === 'instrumental') {
+      entry = { status: 'instrumental', wordChecked, fetchedAt: this.now() }
+    } else {
+      entry = { status: 'not-found', wordChecked, fetchedAt: this.now() }
+    }
 
     await this.save(key, entry)
-    return this.fromEntry(entry, q, 'lrclib', useWords)
+    return this.fromEntry(entry, q, entry.neteaseLrc ? 'netease' : 'lrclib', useWords)
   }
 
   private async findWords(q: TrackQuery): Promise<NeteaseResult> {
@@ -124,6 +141,13 @@ export class LyricsService {
       const lyrics = yrcToTimedLyrics(word.yrc, q.durationMs)
       if (lyrics) {
         await this.save(key, { ...cached, status: 'found', yrc: word.yrc, wordChecked: true })
+        return { status: 'found', lyrics, source: 'netease' }
+      }
+    }
+    if (word.status === 'lines' && cached.status === 'not-found') {
+      const lyrics = neteaseLrcToTimedLyrics(word.lrc, q.durationMs)
+      if (lyrics) {
+        await this.save(key, { ...cached, status: 'found', neteaseLrc: word.lrc, wordChecked: true })
         return { status: 'found', lyrics, source: 'netease' }
       }
     }
@@ -148,13 +172,19 @@ export class LyricsService {
     return null
   }
 
-  private fromEntry(entry: CacheEntry, q: TrackQuery, source: 'cache' | 'lrclib', useWords: boolean): LyricsResult {
+  private fromEntry(entry: CacheEntry, q: TrackQuery, source: 'cache' | 'lrclib' | 'netease', useWords: boolean): LyricsResult {
     if (useWords && entry.yrc) {
       const lyrics = yrcToTimedLyrics(entry.yrc, q.durationMs)
       if (lyrics) return { status: 'found', lyrics, source }
     }
     if (entry.status === 'instrumental') return { status: 'instrumental', lyrics: null, source }
-    const lyrics = entry.status === 'found' && entry.record ? recordToTimedLyrics(entry.record, q.durationMs) : null
-    return lyrics ? { status: 'found', lyrics, source } : { status: 'not-found', lyrics: null, source }
+    if (entry.status === 'found') {
+      // NetEase's line timing only shows while NetEase is switched on.
+      const lyrics =
+        (entry.record ? recordToTimedLyrics(entry.record, q.durationMs) : null) ??
+        (useWords && entry.neteaseLrc ? neteaseLrcToTimedLyrics(entry.neteaseLrc, q.durationMs) : null)
+      if (lyrics) return { status: 'found', lyrics, source }
+    }
+    return { status: 'not-found', lyrics: null, source }
   }
 }
