@@ -131,7 +131,199 @@ body[data-mode='always'] .ship-text {
   line-height: 1;
 }
 
+/* An icon sitting in a line of text (the "Visual" variants of the other styles). */
+.inline-icon {
+  margin-left: 0.22em;
+  vertical-align: -0.14em;
+}
+
 body[data-mode='always'] .visual-text {
+  text-shadow: 0 0.02em 0.14em rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- Shared ---------- */
+
+/* A layer (element or canvas) that covers the whole display. */
+.stage-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Lines ---------- */
+
+.lines-track {
+  position: absolute;
+  top: 0;
+  font-weight: 800;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  will-change: transform;
+}
+
+.lines-line {
+  padding: 0.18em 0;
+  transform-origin: 0 50%;
+}
+
+.lines-word {
+  display: inline-block;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.lines-rest {
+  opacity: 0.5;
+}
+
+/* ---------- Code ---------- */
+
+.code-editor {
+  position: absolute;
+  top: 0;
+  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-weight: 500;
+}
+
+.code-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 1.2em;
+  height: 1.55em;
+  white-space: pre;
+  will-change: transform, opacity;
+}
+
+.code-row-active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), transparent 80%);
+}
+
+.code-gutter {
+  flex: none;
+  width: 2.2em;
+  text-align: right;
+  color: var(--secondary);
+  opacity: 0.4;
+}
+
+.code-row-active .code-gutter {
+  opacity: 0.9;
+}
+
+.code-line {
+  color: var(--lyric);
+}
+
+.code-kw {
+  color: var(--highlight);
+  font-weight: 700;
+}
+
+.code-num,
+.code-punct {
+  color: var(--secondary);
+}
+
+.code-comment {
+  color: var(--secondary);
+  font-style: italic;
+  opacity: 0.6;
+}
+
+.code-icon {
+  color: var(--highlight);
+}
+
+.code-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  margin-left: 0.06em;
+  vertical-align: -0.18em;
+  background: var(--highlight);
+}
+
+/* ---------- Messages ---------- */
+
+.msg-thread {
+  position: absolute;
+  top: 0;
+  height: 0;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.msg-bubble {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  max-width: var(--bubble-max, 78%);
+  padding: 0.52em 0.85em;
+  border-radius: 1.05em;
+  overflow-wrap: break-word;
+  will-change: transform, opacity;
+}
+
+.msg-in {
+  left: 0;
+  border-bottom-left-radius: 0.3em;
+  transform-origin: 0 100%;
+}
+
+.msg-out {
+  right: 0;
+  border-bottom-right-radius: 0.3em;
+  transform-origin: 100% 100%;
+}
+
+.msg-typing {
+  display: flex;
+  gap: 0.28em;
+  padding: 0.78em 0.95em;
+}
+
+.msg-typing i {
+  display: block;
+  width: 0.42em;
+  height: 0.42em;
+  border-radius: 50%;
+  opacity: 0.8;
+}
+
+/* ---------- Slot ---------- */
+
+.slot-cell {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1.22em;
+  overflow: hidden;
+  border-radius: 0.2em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.22em;
+  text-align: center;
+  will-change: transform, opacity;
+}
+
+.slot-face {
+  height: 1.22em;
+  white-space: nowrap;
+}
+
+.slot-decoy {
+  color: var(--secondary);
+  opacity: 0.6;
+}
+
+/* Desktop overlay: a soft shadow keeps text legible on any wallpaper. */
+body[data-mode='always'] .code-line,
+body[data-mode='always'] .slot-face {
   text-shadow: 0 0.02em 0.14em rgba(0, 0, 0, 0.45);
 }
 

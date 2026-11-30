@@ -1,5 +1,16 @@
-/** The four display styles, mirroring Verci's menu. */
-export type StyleId = 'ship' | 'fisheye' | 'fisheye-visual' | 'visual'
+/** The display styles. A `-visual` style is its base style with the Visual icons added. */
+export type StyleId =
+  | 'ship'
+  | 'fisheye'
+  | 'fisheye-visual'
+  | 'visual'
+  | 'lines'
+  | 'code'
+  | 'code-visual'
+  | 'messages'
+  | 'messages-visual'
+  | 'constellation'
+  | 'slot'
 
 /** Where the words show: the lock-style screen, or an always-on overlay. */
 export type ShowOn = 'lock' | 'always'
@@ -60,11 +71,30 @@ export interface PlaybackAnchor {
 
 export type LyricsStatus = 'idle' | 'searching' | 'found' | 'not-found' | 'instrumental' | 'error'
 
-export const STYLE_IDS: readonly StyleId[] = ['ship', 'fisheye', 'fisheye-visual', 'visual']
+export const STYLE_IDS: readonly StyleId[] = [
+  'ship',
+  'fisheye',
+  'fisheye-visual',
+  'visual',
+  'lines',
+  'code',
+  'code-visual',
+  'messages',
+  'messages-visual',
+  'constellation',
+  'slot'
+]
 
 export const STYLE_LABELS: Record<StyleId, string> = {
   ship: 'Ship',
   fisheye: 'Fisheye',
   'fisheye-visual': 'Fisheye Visual',
-  visual: 'Visual'
+  visual: 'Visual',
+  lines: 'Lines',
+  code: 'Code',
+  'code-visual': 'Code Visual',
+  messages: 'Messages',
+  'messages-visual': 'Messages Visual',
+  constellation: 'Constellation',
+  slot: 'Slot Machine'
 }
