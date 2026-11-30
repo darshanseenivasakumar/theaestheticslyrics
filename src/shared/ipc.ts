@@ -1,3 +1,4 @@
+import type { SceneLayout } from './screens'
 import type { ColorRole, Palette, PlaybackAnchor, ShowOn, StyleId, TimedLyrics, TrackInfo } from './types'
 
 export const IPC = {
@@ -19,6 +20,8 @@ export interface StageConfig {
   mode: ShowOn
   palette: Palette
   offsetMs: number
+  /** "Both Displays": the scene spans every display and this window shows its own part. */
+  screens?: SceneLayout
 }
 
 /** Everything the stage needs besides the moving playback clock. */

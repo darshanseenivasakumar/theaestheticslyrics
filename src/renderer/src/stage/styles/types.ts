@@ -1,3 +1,4 @@
+import type { Rect } from '@shared/screens'
 import type { Palette, ShowOn } from '@shared/types'
 import type { LyricsModel } from '../model'
 
@@ -8,6 +9,8 @@ export interface FrameInfo {
   wallMs: number
   width: number
   height: number
+  /** "Both Displays", for a style that spans: each display's part of the stage; else null. */
+  displays: Rect[] | null
 }
 
 /**
@@ -15,6 +18,11 @@ export interface FrameInfo {
  * palette and size, so seeking, pausing and snapshots always render correctly.
  */
 export interface StageStyle {
+  /**
+   * With "Both Displays", true draws one scene across every display; otherwise the style
+   * stays in the centre of the main display.
+   */
+  readonly spans?: boolean
   mount(root: HTMLElement): void
   setLyrics(model: LyricsModel | null): void
   setPalette(palette: Palette): void

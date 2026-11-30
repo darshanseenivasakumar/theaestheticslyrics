@@ -18,6 +18,7 @@ export interface TrayActions {
   setStyle(style: StyleId): void
   setShowOn(showOn: ShowOn): void
   setDisplay(id: number | null): void
+  setEveryDisplay(): void
   setAutoSync(on: boolean): void
   editColors(role: ColorRole): void
   resetColors(): void
@@ -143,8 +144,12 @@ export class TrayMenu {
       {
         label: 'Display',
         submenu: [
-          radio('Primary Display', s.displayId === null, () => a.setDisplay(null)),
-          ...m.displays.map((d) => radio(menuText(d.label), s.displayId === d.id, () => a.setDisplay(d.id)))
+          radio('Primary Display', !s.everyDisplay && s.displayId === null, () => a.setDisplay(null)),
+          ...m.displays.map((d) => radio(menuText(d.label), !s.everyDisplay && s.displayId === d.id, () => a.setDisplay(d.id))),
+          // The lyrics screen on every display at once (the desktop overlay stays on one).
+          ...(m.displays.length > 1
+            ? [radio(m.displays.length === 2 ? 'Both Displays' : 'All Displays', s.everyDisplay, () => a.setEveryDisplay())]
+            : [])
         ]
       },
       {

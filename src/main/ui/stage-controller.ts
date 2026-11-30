@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { BrowserWindow, app, ipcMain, powerMonitor, screen, type Display, type IpcMainEvent } from 'electron'
 import { IPC, type DismissRequest, type StageSessionInfo, type StageState } from '@shared/ipc'
+import { sceneRects, type SceneLayout } from '@shared/screens'
 import type { Palette, PlaybackAnchor, StyleId, TimedLyrics, TrackInfo } from '@shared/types'
 import type { Log } from '../logger'
 import type { Settings } from '../settings'
@@ -11,6 +12,8 @@ type Kind = 'lock' | 'overlay'
 
 interface StageWindow {
   kind: Kind
+  /** The display it covers; null follows the display chosen in settings. */
+  displayId: number | null
   win: BrowserWindow
   /** Resolves true once the page has loaded, false if loading failed. */
   ready: Promise<boolean>
@@ -36,13 +39,17 @@ const IDLE_CLOSE_AFTER_PAUSE_MS = 5000
 const TICK_MS = 250
 
 /**
- * Owns the two stage windows:
- *  - lock: opaque full-screen "lock screen" (hotkey or idle), closes on any input;
+ * Owns the stage windows:
+ *  - lock: opaque full-screen "lock screen" (hotkey or idle), closes on any input; with
+ *    "Both Displays" chosen, companion lock windows show it on the other displays too;
  *  - overlay: transparent click-through words above everything ("Always" mode).
  */
 export class StageController {
   private lockWin: StageWindow | null = null
+  /** Lock windows on the other displays, shown and hidden with `lockWin`. */
+  private companions: StageWindow[] = []
   private overlayWin: StageWindow | null = null
+  private displayKey = ''
   private content: StageContent | null = null
   private anchor: PlaybackAnchor | null = null
   private session: LockSession | null = null
@@ -88,8 +95,13 @@ export class StageController {
 
   /** Display or mode changed in settings. */
   settingsChanged(): void {
-    for (const sw of this.windows()) this.place(sw.win)
-    if (this.deps.settings().showOn === 'lock') this.destroy(this.overlayWin)
+    const s = this.deps.settings()
+    const displayKey = `${s.displayId}|${s.everyDisplay}`
+    if (displayKey !== this.displayKey) {
+      this.displayKey = displayKey
+      this.refreshDisplays()
+    }
+    if (s.showOn === 'lock') this.destroy(this.overlayWin)
     this.evaluateOverlay()
   }
 
@@ -148,7 +160,14 @@ export class StageController {
       return
     }
     try {
-      this.place(sw.win)
+      for (const companion of this.companions) {
+        this.place(companion)
+        this.sendState(companion)
+        if (this.anchor) companion.win.webContents.send(IPC.stageAnchor, this.anchor)
+        companion.win.setAlwaysOnTop(true, 'screen-saver')
+        companion.win.showInactive()
+      }
+      this.place(sw)
       this.sendState(sw)
       if (this.anchor) sw.win.webContents.send(IPC.stageAnchor, this.anchor)
       sw.win.setAlwaysOnTop(true, 'screen-saver')
@@ -164,16 +183,23 @@ export class StageController {
       return
     }
     const how = session.locksOnClose ? ', locks on return' : session.closesOnAnyInput ? '' : ', Esc closes'
-    this.deps.log(`stage: lock screen opened (${session.reason}${how}) in ${Date.now() - requestedAt} ms`)
+    const where = this.companions.length ? `, on ${this.companions.length + 1} displays` : ''
+    this.deps.log(`stage: lock screen opened (${session.reason}${how}${where}) in ${Date.now() - requestedAt} ms`)
     this.deps.onLockChange?.(true)
   }
 
-  /** The loaded lock window, rebuilding it once if its page failed to load or is stuck. A slow load is waited for. */
+  /**
+   * The loaded lock window (and its companions on the other displays), rebuilding it once if
+   * its page failed to load or is stuck. A slow load is waited for.
+   */
   private async readyLockWindow(): Promise<StageWindow | null> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const sw = this.ensure('lock')
       const loaded = await loadedWithin(sw.ready, LOAD_STUCK_MS)
-      if (loaded && !sw.win.isDestroyed()) return sw
+      if (loaded && !sw.win.isDestroyed()) {
+        await this.syncCompanions()
+        return sw
+      }
       this.deps.log(`stage: lyrics screen did not load (attempt ${attempt}), rebuilding it`)
       this.destroy(sw)
     }
@@ -184,8 +210,7 @@ export class StageController {
     const session = this.session
     if (!session) return
     this.session = null
-    const win = this.lockWin?.win
-    if (win && !win.isDestroyed()) win.hide()
+    for (const sw of this.lockWindows()) sw.win.hide()
     this.deps.log(`stage: lock screen closed (${why})`)
     this.deps.onLockChange?.(false)
     if (fromInput && session.locksOnClose) this.deps.lockWorkstation()
@@ -206,13 +231,14 @@ export class StageController {
     return true
   }
 
-  /** Debug/E2E helper: saves what the visible stage window shows. */
+  /** Debug/E2E helper: saves what each visible stage window shows (`file`, then `file-2.png`… for other displays). */
   async capture(file: string): Promise<boolean> {
-    const visible = [this.lockWin, this.overlayWin].find((sw) => sw && !sw.win.isDestroyed() && sw.win.isVisible())
-    if (!visible) return false
-    const image = await visible.win.webContents.capturePage()
-    writeFileSync(file, image.toPNG())
-    return true
+    const visible = this.windows().filter((sw) => sw.win.isVisible())
+    for (const [i, sw] of visible.entries()) {
+      const image = await sw.win.webContents.capturePage()
+      writeFileSync(i === 0 ? file : file.replace(/(\.png)?$/i, `-${i + 1}.png`), image.toPNG())
+    }
+    return visible.length > 0
   }
 
   dispose(): void {
@@ -226,6 +252,7 @@ export class StageController {
     app.removeListener('before-quit', this.onBeforeQuit)
     this.quitting = true
     this.destroy(this.lockWin)
+    for (const sw of [...this.companions]) this.destroy(sw)
     this.destroy(this.overlayWin)
   }
 
@@ -238,7 +265,7 @@ export class StageController {
       // touchpad. So the counter is only the fallback for an unfocused screen, where
       // keystrokes go to another window.
       const sawInput = this.session.observeIdle(idleSec, now)
-      const focused = this.lockWin?.win.isFocused() ?? false
+      const focused = this.lockWindows().some((sw) => sw.win.isFocused())
       if (sawInput && !focused && this.session.closesOnAnyInput) {
         this.closeLock(true, 'input: Windows saw new input (screen not focused)')
       }
@@ -282,7 +309,7 @@ export class StageController {
     void sw.ready.then((loaded) => {
       this.overlayPending = false
       if (!loaded || sw.win.isDestroyed() || this.session) return
-      this.place(sw.win)
+      this.place(sw)
       this.sendState(sw)
       if (this.anchor) sw.win.webContents.send(IPC.stageAnchor, this.anchor)
       sw.win.setAlwaysOnTop(true, 'screen-saver')
@@ -295,8 +322,15 @@ export class StageController {
   private ensure(kind: Kind): StageWindow {
     const existing = kind === 'lock' ? this.lockWin : this.overlayWin
     if (existing && !existing.win.isDestroyed()) return existing
+    const sw = this.create(kind, null)
+    if (kind === 'lock') this.lockWin = sw
+    else this.overlayWin = sw
+    return sw
+  }
 
-    const bounds = this.display().bounds
+  /** Builds a stage window on `displayId` (null: the display chosen in settings), not yet registered. */
+  private create(kind: Kind, displayId: number | null): StageWindow {
+    const bounds = this.displayOf(displayId).bounds
     const win = new BrowserWindow({
       ...bounds,
       show: false,
@@ -349,6 +383,7 @@ export class StageController {
 
     const sw: StageWindow = {
       kind,
+      displayId,
       win,
       ready: loadPage(win, 'stage').then(
         () => {
@@ -364,8 +399,6 @@ export class StageController {
         }
       )
     }
-    if (kind === 'lock') this.lockWin = sw
-    else this.overlayWin = sw
     return sw
   }
 
@@ -373,6 +406,7 @@ export class StageController {
     if (!sw) return
     if (this.lockWin === sw) this.lockWin = null
     if (this.overlayWin === sw) this.overlayWin = null
+    this.companions = this.companions.filter((c) => c !== sw)
     if (!sw.win.isDestroyed()) sw.win.destroy()
   }
 
@@ -382,32 +416,91 @@ export class StageController {
     const state: StageState = {
       track: c.track,
       lyrics: c.lyrics,
-      config: { style: c.style, palette: c.palette, offsetMs: c.offsetMs, mode: sw.kind === 'lock' ? 'lock' : 'always' }
+      config: {
+        style: c.style,
+        palette: c.palette,
+        offsetMs: c.offsetMs,
+        mode: sw.kind === 'lock' ? 'lock' : 'always',
+        ...this.layoutFor(sw)
+      }
     }
     sw.win.webContents.send(IPC.stageState, state)
   }
 
   private windows(): StageWindow[] {
-    return [this.lockWin, this.overlayWin].filter((sw): sw is StageWindow => !!sw && !sw.win.isDestroyed())
+    return [this.lockWin, ...this.companions, this.overlayWin].filter((sw): sw is StageWindow => !!sw && !sw.win.isDestroyed())
+  }
+
+  private lockWindows(): StageWindow[] {
+    return [this.lockWin, ...this.companions].filter((sw): sw is StageWindow => !!sw && !sw.win.isDestroyed())
   }
 
   private display(): Display {
-    const id = this.deps.settings().displayId
-    return screen.getAllDisplays().find((d) => d.id === id) ?? screen.getPrimaryDisplay()
+    return this.displayOf(null)
   }
 
-  private place(win: BrowserWindow): void {
-    if (!win.isDestroyed()) win.setBounds(this.display().bounds)
+  /** A window's display: its own (`id`), or with `null` the one chosen in settings; the primary when that one is gone. */
+  private displayOf(id: number | null): Display {
+    const wanted = id ?? this.deps.settings().displayId
+    return screen.getAllDisplays().find((d) => d.id === wanted) ?? screen.getPrimaryDisplay()
   }
+
+  /** Every display the lyrics screen covers: all of them with "Both Displays" chosen, else the chosen one. */
+  private lockDisplays(): Display[] {
+    const all = screen.getAllDisplays()
+    return this.deps.settings().everyDisplay && all.length > 1 ? all : [this.display()]
+  }
+
+  /** "Both Displays": the whole scene and this window's display in it (lock windows only). */
+  private layoutFor(sw: StageWindow): { screens: SceneLayout } | undefined {
+    if (sw.kind !== 'lock' || !this.companions.length) return undefined
+    const displays = this.lockDisplays()
+    const index = displays.findIndex((d) => d.id === this.displayOf(sw.displayId).id)
+    const primary = displays.findIndex((d) => d.id === this.display().id)
+    return index >= 0 ? { screens: { rects: sceneRects(displays.map((d) => d.bounds)), index, primary: Math.max(0, primary) } } : undefined
+  }
+
+  /** Creates or drops companion lock windows so every other display has one, and waits for them to load. */
+  private async syncCompanions(): Promise<void> {
+    const primaryId = this.display().id
+    const wanted = this.lockDisplays().filter((d) => d.id !== primaryId)
+    for (const sw of [...this.companions]) {
+      if (!wanted.some((d) => d.id === sw.displayId)) this.destroy(sw)
+    }
+    for (const d of wanted) {
+      if (!this.companions.some((sw) => sw.displayId === d.id)) this.companions.push(this.create('lock', d.id))
+    }
+    const pending = [...this.companions]
+    const loaded = await Promise.all(pending.map((sw) => loadedWithin(sw.ready, LOAD_STUCK_MS)))
+    pending.forEach((sw, i) => {
+      if (loaded[i]) return
+      // One display failing must not keep the lyrics screen off the others.
+      this.deps.log('stage: a lyrics screen for another display did not load, skipping that display')
+      this.destroy(sw)
+    })
+  }
+
+  /** Displays or the display settings changed: move the windows, add or drop companions, and resend each one's place. */
+  private refreshDisplays(): void {
+    for (const sw of this.windows()) this.place(sw)
+    const resend = (): void => this.windows().forEach((sw) => this.sendState(sw))
+    if (this.session) resend()
+    else void this.syncCompanions().then(resend)
+  }
+
+  private place(sw: StageWindow): void {
+    if (!sw.win.isDestroyed()) sw.win.setBounds(this.displayOf(sw.displayId).bounds)
+  }
+
+
 
   private pausedFor(now: number): number {
     return this.pausedAt === null ? 0 : now - this.pausedAt
   }
 
   private readonly onDismiss = (event: IpcMainEvent, request: unknown): void => {
-    const lock = this.lockWin
     const session = this.session
-    if (!session || !lock || event.sender !== lock.win.webContents) return
+    if (!session || !this.lockWindows().some((sw) => event.sender === sw.win.webContents)) return
     const r = typeof request === 'object' && request !== null ? (request as Partial<DismissRequest>) : {}
     const what = typeof r.detail === 'string' ? r.detail.slice(0, 200) : 'unknown'
 
@@ -444,9 +537,7 @@ export class StageController {
     this.evaluateOverlay()
   }
 
-  private readonly onDisplaysChanged = (): void => {
-    for (const sw of this.windows()) this.place(sw.win)
-  }
+  private readonly onDisplaysChanged = (): void => this.refreshDisplays()
 
   private readonly onBeforeQuit = (): void => {
     this.quitting = true
