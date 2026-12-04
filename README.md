@@ -24,7 +24,7 @@ It's a Windows take on [Verci](https://verci.xyz), a Mac app. It's free and open
 
 **Tip:** to put an icon on your desktop, right-click `theaestheticslyrics.exe`, then **Show more options → Send to → Desktop (create shortcut)**. Opening that icon while the app is already running shows the lyrics right away.
 
-## Four styles
+## Eleven styles
 
 | Ship | Fisheye |
 |:---:|:---:|
@@ -33,6 +33,18 @@ It's a Windows take on [Verci](https://verci.xyz), a Mac app. It's free and open
 | **Fisheye Visual** | **Visual** |
 | <img src="docs/images/style-fisheye-visual.png" alt="Fisheye Visual style" width="420"> | <img src="docs/images/style-visual.png" alt="Visual style" width="420"> |
 | The same lens, with icons beside the words. | One word at a time, with a matching icon or emoji beside it. About 800 words have one. |
+| **Lines** | **Code** |
+| <img src="docs/images/style-lines.png" alt="Lines style" width="420"> | <img src="docs/images/style-code.png" alt="Code style" width="420"> |
+| Classic karaoke. Whole lines scroll up; the word being sung fills with colour and glows on long notes. | The lyrics typed into an editor, letter by letter as they are sung, under a blinking cursor. |
+| **Messages** | **Constellation** |
+| <img src="docs/images/style-messages.png" alt="Messages style" width="420"> | <img src="docs/images/style-constellation.png" alt="Constellation style" width="420"> |
+| The song as a chat: a bubble for every line, with a "typing…" bubble before the next one. | The lyrics traced across a starry sky: every word lights a star and the path draws on to it. |
+| **Slot Machine** | **Messages Visual** |
+| <img src="docs/images/style-slot.png" alt="Slot Machine style" width="420"> | <img src="docs/images/style-messages-visual.png" alt="Messages Visual style" width="420"> |
+| Every word spins like a slot-machine reel, through other words of the song, and locks in as it is sung. | The chat, with an icon or emoji after the words that have one. |
+| **Code Visual** | |
+| <img src="docs/images/style-code-visual.png" alt="Code Visual style" width="420"> | |
+| The editor, with each word's icon appearing once it is typed. | |
 
 *The screenshots use an original demo song written for this project.*
 
@@ -52,6 +64,15 @@ Pick one in tray → **Show Lyrics**.
   - **Lock Windows When I Come Back** (off by default) turns Ctrl+Alt+L into "lock my PC with lyrics". Any key or mouse move then closes the lyrics and locks Windows, so your PIN or password is needed.
 - **Always.** The words float above everything. Clicks go straight through them, and they hide 3 seconds after you pause.
 
+### Both displays
+
+To watch the lyrics on two monitors, pick tray → **Display** → **Both Displays** (**All Displays** with three or more), then press **Ctrl+Alt+L**. It works with any arrangement and scaling, and **Esc** closes every display at once. The desktop overlay (**Always**) stays on one display, for working.
+
+- **Constellation** draws one sky across the displays: each line is laid out evenly over all of them, a wider display taking more stars (up to 9 on the widest). Short lines sung close together share a constellation. Names keep clear of every display's edges, so none is ever cut by the edge between two displays.
+- **Slot Machine** shares each line between the displays: a group of reels centred on each.
+- **Messages** stretches the chat across them. Lines come in blocks of up to four (or until a pause), and each block answers the last from the other side: received on the left display, sent on the right.
+- Every other style stays in the centre of the main display; the others show their clock.
+
 ### Colours
 
 - The default palette is red for sung words, a pink highlight and soft pink for words still to come.
@@ -62,8 +83,8 @@ Pick one in tray → **Show Lyrics**.
 
 | Setting | What it does |
 |---|---|
-| **Display** | Picks the monitor the lyrics appear on. |
-| **Style** | Ship, Fisheye, Fisheye Visual or Visual. |
+| **Display** | Picks the monitor the lyrics appear on, or **Both Displays** (see above). |
+| **Style** | Ship, Fisheye, Fisheye Visual, Visual, Lines, Code, Code Visual, Messages, Messages Visual, Constellation or Slot Machine. |
 | **Timing** | Shifts the words earlier or later. Bluetooth headphones usually need *0.25–0.5 s Later*. |
 | **Precise Word Timing (NetEase)** | Uses real per-word timing when NetEase has the song (see below). |
 | **Players** | *Spotify and Apple Music*, or *All Media Apps* (browsers, YouTube Music and anything else that shows in Windows' media controls). |
@@ -77,7 +98,7 @@ While a song with lyrics plays, your display stays awake. When the music stops, 
 Two free sources are asked at the same time:
 
 - **[LRCLIB](https://lrclib.net)**, an open, community-run lyrics database. It has exact *line* timing for a huge number of songs. Inside each line, the app estimates when each word is sung from its syllables, punctuation and the song's pace. Every line re-syncs to the real time, so small errors never add up.
-- **NetEase Cloud Music**, through its public but undocumented web API. For many songs it has real *per-word* timing, so every word lights exactly when it's sung. You can turn it off in the tray.
+- **NetEase Cloud Music**, through its public but undocumented web API. For many songs it has real *per-word* timing, so every word lights exactly when it's sung. When LRCLIB has nothing for a song, NetEase's *line* timing fills in, but only for a recording with the same title, artist and length (within 3 seconds). You can turn it off in the tray.
 
 Your own lyrics come first. Put `.lrc` files in the lyrics folder (tray → **Open Lyrics Folder**, which is `%APPDATA%\theaestheticslyrics\Lyrics`), named `Artist - Title.lrc`. Enhanced LRC with `<mm:ss.xx>` word tags is used exactly as written.
 
@@ -150,7 +171,7 @@ Run `npm run fake-player`, then start the app with the switches above. `tests\fi
 ```
 src/main/       tray app: media bridge, lyrics sources and cache, palette, windows, power
 src/preload/    the only bridge between the sandboxed pages and the app
-src/renderer/   the lyrics screen (four styles) and the Colors window
+src/renderer/   the lyrics screen (eleven styles) and the Colors window
 src/shared/     types and the IPC contract used by both sides
 resources/      smtc-bridge.ps1 (Windows media sessions → JSON lines) and the icons
 docs/           screenshots, plus the original design spec and plan

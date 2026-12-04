@@ -296,7 +296,8 @@ export class AppController {
     return {
       setStyle: (style) => this.settings.update({ style }),
       setShowOn: (showOn) => this.settings.update({ showOn }),
-      setDisplay: (displayId) => this.settings.update({ displayId }),
+      setDisplay: (displayId) => this.settings.update({ displayId, everyDisplay: false }),
+      setEveryDisplay: () => this.settings.update({ everyDisplay: true }),
       setAutoSync: (autoSync) => this.settings.update({ autoSync }),
       editColors: () => this.colors.open(),
       resetColors: () => this.settings.update({ colors: { ...DEFAULT_COLORS } }),

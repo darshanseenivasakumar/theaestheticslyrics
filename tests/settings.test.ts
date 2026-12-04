@@ -19,6 +19,12 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ wordLevel: 1 }).wordLevel).toBe(true)
   })
 
+  it('keeps the lyrics screen on one display unless asked for every display', () => {
+    expect(DEFAULT_SETTINGS.everyDisplay).toBe(false)
+    expect(sanitizeSettings({ everyDisplay: true }).everyDisplay).toBe(true)
+    expect(sanitizeSettings({ everyDisplay: 'yes' }).everyDisplay).toBe(false)
+  })
+
   it('does not lock Windows from the lyrics screen unless asked to', () => {
     expect(DEFAULT_SETTINGS.lockOnReturn).toBe(false)
     expect(sanitizeSettings({ lockOnReturn: 'yes' }).lockOnReturn).toBe(false)

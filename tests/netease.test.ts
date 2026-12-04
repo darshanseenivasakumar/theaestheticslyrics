@@ -90,6 +90,42 @@ describe('NeteaseClient.find', () => {
     expect((await client(s.fetch).find(query)).status).toBe('error')
   })
 
+  const LRC = ['[00:00.00] 作词 : Test Writer', '[00:01.00]Paper lanterns drifting', '[00:04.20]Every window keeps', '[00:08.00]Hold the light'].join('\n')
+
+  it('falls back to line-timed LRC for the same recording when no candidate has word timing', async () => {
+    const s = scripted([
+      { body: { code: 200, result: { songs: [song(10, 'Paper Lanterns', 32), song(11, 'Paper Lanterns', 33)] } } },
+      { body: { code: 200, lrc: { lyric: LRC } } },
+      { body: { code: 200, lrc: { lyric: '[00:02.00]other upload' } } }
+    ])
+    const result = await client(s.fetch).find(query)
+    expect(result.status).toBe('lines')
+    expect(result.status === 'lines' && result.song.id).toBe(10)
+    expect(result.status === 'lines' && result.lrc).toBe(LRC)
+  })
+
+  it('never uses line timing from a recording of another length', async () => {
+    const s = scripted([{ body: { code: 200, result: { songs: [song(12, 'Paper Lanterns', 40)] } } }])
+    expect(await client(s.fetch).find(query)).toEqual({ status: 'not-found' })
+  })
+
+  it('ignores the LRC when NetEase says the song has no lyrics', async () => {
+    const s = scripted([
+      { body: { code: 200, result: { songs: [song(13, 'Paper Lanterns', 32)] } } },
+      { body: { code: 200, nolyric: true, lrc: { lyric: LRC } } }
+    ])
+    expect(await client(s.fetch).find(query)).toEqual({ status: 'not-found' })
+  })
+
+  it('reports pure music as instrumental', async () => {
+    const s = scripted([
+      { body: { code: 200, result: { songs: [song(14, 'Paper Lanterns', 32)] } } },
+      { body: { code: 200, pureMusic: true, lrc: { lyric: '[00:00.00]纯音乐，请欣赏' } } }
+    ])
+    const result = await client(s.fetch).find(query)
+    expect(result.status === 'instrumental' && result.song.id).toBe(14)
+  })
+
   it('ignores lyrics with too few timed lines', async () => {
     const s = scripted([
       { body: { code: 200, result: { songs: [song(7, 'Paper Lanterns', 32)] } } },

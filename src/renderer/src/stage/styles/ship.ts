@@ -4,6 +4,7 @@ import { shipScale } from '../emphasis'
 import { activeWordIndex, type LyricsModel } from '../model'
 import { setStyle } from '../style-cache'
 import { FONT_STACK, clamp, easeOutBack, easeOutCubic, hashSigned, lerp, mixHex } from '../util'
+import { clockFade } from './common'
 import type { FrameInfo, StageStyle } from './types'
 
 const WEIGHT = 700
@@ -24,9 +25,6 @@ const ENTER_MS = 240
 const WIPE_MS = 150
 /** The first words fade in this long before they are sung. */
 const PREVIEW_MS = 3000
-/** Lock screen: words fade out between these heights (share of screen) as they near the clock. */
-const CLOCK_FADE_TOP = 0.17
-const CLOCK_FADE_SPAN = 0.2
 
 interface Measure {
   /** Text width at a 1 px font size. */
@@ -225,7 +223,7 @@ export function createShip(): StageStyle {
         }
 
         // On the lock screen, words dissolve as they rise toward the clock.
-        if (mode === 'lock') opacity *= clamp((focusY + y - H * CLOCK_FADE_TOP) / (H * CLOCK_FADE_SPAN))
+        opacity *= clockFade(mode, focusY + y, H)
 
         const top = focusY + y - (m.size * BOX_EM) / 2
         setStyle(n.root, 'transform', `translate3d(${x.toFixed(1)}px, ${top.toFixed(1)}px, ${z.toFixed(1)}px) scale(${scale.toFixed(4)})`)

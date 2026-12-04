@@ -32,6 +32,15 @@ export function resolveIcon(word: string): IconRef | null {
   return ref
 }
 
+/** Inline markup for a word's icon, drawn in the surrounding text colour; '' when the word has none. */
+export function inlineIconHtml(word: string): string {
+  const ref = resolveIcon(word)
+  if (!ref) return ''
+  return ref.kind === 'emoji'
+    ? `<span class="visual-icon emoji inline-icon">${ref.char}</span>`
+    : `<span class="visual-icon inline-icon">${fluentSvg(ref, 'currentColor')}</span>`
+}
+
 /** Standalone SVG markup for a Fluent icon filled with `color`. */
 export function fluentSvg(icon: { body: string; size: number }, color: string): string {
   const body = icon.body.replace(/currentColor/g, color)

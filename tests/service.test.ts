@@ -162,6 +162,61 @@ describe('LyricsService.get', () => {
     expect(off.lyrics?.wordTiming).toBe('estimated')
   })
 
+  // Line-timed LRC from NetEase, with a credit line NetEase times before the lyrics.
+  const NETEASE_LRC = ['[00:00.00] 作词 : Test Writer', '[00:01.00]Paper lanterns drifting', '[00:04.20]Every window keeps', '[00:08.00]Hold the light'].join('\n')
+  const neteaseLines = async (): Promise<NeteaseResult> => ({
+    status: 'lines',
+    lrc: NETEASE_LRC,
+    song: { id: 9, title: 'Paper Lanterns', artist: 'Lantern Test Band', album: 'Fixtures', durationSec: 32 }
+  })
+
+  it('uses NetEase line timing when LRCLIB has nothing, without the credit lines', async () => {
+    const s = setup(async () => ({ status: 'not-found' }), { find: neteaseLines })
+    const result = await s.service.get(query)
+    expect(result).toMatchObject({ status: 'found', source: 'netease' })
+    expect(result.lyrics?.wordTiming).toBe('estimated')
+    expect(result.lyrics?.lines.map((l) => l.text)).toEqual(['Paper lanterns drifting', 'Every window keeps', 'Hold the light'])
+    expect(await s.service.get(query)).toMatchObject({ status: 'found', source: 'cache' })
+    expect(s.client.find).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps LRCLIB over NetEase line timing when LRCLIB has the song', async () => {
+    const s = setup(async () => ({ status: 'found', record: record() }), { find: neteaseLines })
+    const result = await s.service.get(query)
+    expect(result.source).toBe('lrclib')
+    expect(result.lyrics?.lines).toHaveLength(8)
+    expect((await s.cache.get(cacheKey(query)))?.neteaseLrc).toBeUndefined()
+  })
+
+  it('shows NetEase line timing while LRCLIB is down, and asks LRCLIB again next time', async () => {
+    const s = setup(async () => ({ status: 'error', message: 'busy' }), { find: neteaseLines })
+    expect(await s.service.get(query)).toMatchObject({ status: 'found', source: 'netease' })
+    expect(await s.cache.get(cacheKey(query))).toBeNull()
+    await s.service.get(query)
+    expect(s.client.find).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a song NetEase marks as pure music as instrumental', async () => {
+    const song = { id: 9, title: 'Paper Lanterns', artist: 'Lantern Test Band', album: 'Fixtures', durationSec: 32 }
+    const s = setup(async () => ({ status: 'not-found' }), { find: async () => ({ status: 'instrumental', song }) })
+    expect(await s.service.get(query)).toMatchObject({ status: 'instrumental', lyrics: null })
+  })
+
+  it('upgrades a cached not-found with NetEase line timing, only once', async () => {
+    const s = setup(async () => ({ status: 'not-found' }), { find: neteaseLines })
+    await s.cache.set(cacheKey(query), { status: 'not-found', fetchedAt: Date.now() })
+    expect(await s.service.get(query)).toMatchObject({ status: 'found', source: 'netease' })
+    expect(await s.service.get(query)).toMatchObject({ status: 'found', source: 'cache' })
+    expect(s.wordClient.find).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides cached NetEase line timing while NetEase is switched off', async () => {
+    const s = setup(async () => ({ status: 'not-found' }), { find: neteaseLines })
+    expect((await s.service.get(query)).status).toBe('found')
+    s.state.enabled = false
+    expect((await s.service.get(query)).status).toBe('not-found')
+  })
+
   it('treats a found record without usable timing as not-found', async () => {
     const s = setup(async () => ({ status: 'found', record: record({ syncedLyrics: '[ar:only metadata]' }) }))
     expect((await s.service.get(query)).status).toBe('not-found')

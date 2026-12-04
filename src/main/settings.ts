@@ -12,6 +12,8 @@ export interface Settings {
   showOn: ShowOn
   /** Electron display id; `null` follows the primary display. */
   displayId: number | null
+  /** "Both Displays": the lyrics screen (not the desktop overlay) opens on every display at once. */
+  everyDisplay: boolean
   autoSync: boolean
   colors: Record<ColorRole, string>
   /** Positive shows words later (compensates Bluetooth / output latency). */
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   style: 'ship',
   showOn: 'lock',
   displayId: null,
+  everyDisplay: false,
   autoSync: false,
   colors: Object.freeze({ ...DEFAULT_COLORS }),
   offsetMs: 0,
@@ -67,6 +70,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     style: STYLE_IDS.includes(r.style as StyleId) ? (r.style as StyleId) : DEFAULT_SETTINGS.style,
     showOn: r.showOn === 'always' || r.showOn === 'lock' ? r.showOn : DEFAULT_SETTINGS.showOn,
     displayId: typeof r.displayId === 'number' && Number.isInteger(r.displayId) ? r.displayId : null,
+    everyDisplay: typeof r.everyDisplay === 'boolean' ? r.everyDisplay : DEFAULT_SETTINGS.everyDisplay,
     autoSync: typeof r.autoSync === 'boolean' ? r.autoSync : DEFAULT_SETTINGS.autoSync,
     colors: {
       lyric: pickColor(colors.lyric, DEFAULT_COLORS.lyric),

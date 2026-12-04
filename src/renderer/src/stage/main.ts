@@ -1,6 +1,7 @@
 import '../css/stage.css'
 import { DEFAULT_PALETTE } from '@shared/palette-defaults'
 import type { StageState } from '@shared/ipc'
+import { sceneArea, type Rect, type SceneLayout } from '@shared/screens'
 import type { Palette, ShowOn, StyleId } from '@shared/types'
 import { SongClock } from './clock'
 import { LockClock } from './lock-clock'
@@ -22,6 +23,12 @@ let mode: ShowOn = 'lock'
 let snapshotMode = false
 let loopRunning = false
 let pendingState: StageState | null = null
+/** Set with "Both Displays": every display, and which one this window covers. */
+let layout: SceneLayout | null = null
+/** With "Both Displays": the stage's rectangle among the displays (the whole scene, or the main display). */
+let scene: Rect | null = null
+/** With "Both Displays": a style that does not span shows on the main display only. */
+let waiting = false
 
 // Text is measured on a canvas, so the bundled font must be ready before the first layout.
 const fontsReady = Promise.all([
@@ -52,6 +59,7 @@ function applyState(state: StageState): void {
   document.body.dataset.mode = mode
   lockClock.setVisible(mode === 'lock')
   palette = state.config.palette
+  layout = state.config.screens ?? null
   applyPaletteVars(palette)
   clock.setOffset(state.config.offsetMs)
 
@@ -73,6 +81,7 @@ function applyState(state: StageState): void {
   }
   style.setMode(mode)
   style.setPalette(palette)
+  placeStage()
   startLoop()
 }
 
@@ -86,8 +95,43 @@ const FRAME_RATE: Record<ShowOn, { busy: number; idle: number }> = {
   always: { busy: 30, idle: 15 }
 }
 
+/**
+ * "Both Displays": a style that spans gets one scene across every display (in the band they
+ * can all show), moved so this window shows its own display's part. Any other style stays
+ * on the main display; the other displays keep only their clock.
+ */
+function placeStage(): void {
+  const own = layout?.rects[layout.index]
+  waiting = !!layout && !style?.spans && layout.index !== layout.primary
+  scene = !layout || !own ? null : style?.spans ? sceneArea(layout.rects) : own
+  root.style.left = scene && own ? `${scene.x - own.x}px` : ''
+  root.style.top = scene && own ? `${scene.y - own.y}px` : ''
+  root.style.width = scene ? `${scene.width}px` : ''
+  root.style.height = scene ? `${scene.height}px` : ''
+  root.style.visibility = waiting ? 'hidden' : ''
+}
+
+/** Each display's part of a spanning stage (clipped to the band they share), or null. */
+function displaysOnStage(): Rect[] | null {
+  if (!layout || !scene || !style?.spans || layout.rects.length < 2) return null
+  const area = scene
+  return layout.rects.map((r) => {
+    const top = Math.max(r.y, area.y)
+    const bottom = Math.min(r.y + r.height, area.y + area.height)
+    const left = Math.max(r.x, area.x)
+    const right = Math.min(r.x + r.width, area.x + area.width)
+    return { x: left - area.x, y: top - area.y, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
+  })
+}
+
 function render(songMs: number, wallMs: number): boolean {
-  const busy = style?.frame({ songMs, wallMs, width: window.innerWidth, height: window.innerHeight }) ?? false
+  if (waiting) {
+    if (mode === 'lock') lockClock.update(Date.now())
+    return false
+  }
+  const width = scene?.width ?? window.innerWidth
+  const height = scene?.height ?? window.innerHeight
+  const busy = style?.frame({ songMs, wallMs, width, height, displays: displaysOnStage() }) ?? false
   if (mode === 'lock') lockClock.update(Date.now())
   return busy
 }
